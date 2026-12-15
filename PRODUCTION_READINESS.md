@@ -3,7 +3,7 @@
 **Product:** JX-VGPU - Native CPU Virtual GPU & Distributed Compute Engine
 **Version assessed:** `0.1.0` (release candidate)
 **Last assessed:** 2026-12-15
-**Verdict:** **Release candidate - not yet GA.** All automated correctness gates pass on the reference Windows x86_64 host; the open items below require external hardware, external toolchains, signing keys, or additional SDK work.
+**Verdict:** **Release candidate - not yet GA.** All automated correctness gates pass on the reference Windows x86_64 host and on aarch64 Linux; the open items below require external hardware, external toolchains, signing keys, or additional SDK work.
 
 This document records what has actually been verified, what has not, and what must be true before a `v1.0.0` declaration. It deliberately distinguishes live evidence from plans.
 
@@ -11,12 +11,12 @@ This document records what has actually been verified, what has not, and what mu
 
 | Area | Status | Evidence / Notes |
 | --- | --- | --- |
-| Rust workspace build | Ready | 15 crates build on Windows x86_64; Linux CI recorded green in `DEVELOPMENT_STATUS.md`. |
-| Automated tests | Ready | `cargo test --workspace`: all unit, integration, stress, and doctests pass. |
-| Strict lints | Ready | `cargo clippy --workspace --all-targets -- -D warnings`: 0 warnings. |
-| C++20 kernels / ABI handshake | Ready on x86_64 | Scalar, AVX2+FMA, AVX-512 TUs compile through Cargo and pass numerical parity tests; ABI version handshake is enforced at startup. |
-| SIMD dispatch safety | Ready on x86_64 | Runtime CPUID dispatch; AVX2 kernels only selected when FMA is present, otherwise Scalar. |
-| ARM NEON | **Not validated** | Kernels are compile-guarded and present, but no aarch64 hardware was available to execute them. |
+| Rust workspace build | Ready | 15 crates build on Windows x86_64 and on aarch64 Linux (`rustc 1.100.1`); Linux CI recorded green in `DEVELOPMENT_STATUS.md`. |
+| Automated tests | Ready | `cargo test --workspace`: 32 suites, 60 passed, 1 ignored, 0 failed on aarch64 Linux (Session 14); all unit, integration, stress, and doctests pass. |
+| Strict lints | Ready | `cargo clippy --workspace --all-targets -- -D warnings`: 0 warnings; `cargo fmt --all -- --check` clean. |
+| C++20 kernels / ABI handshake | Ready on x86_64 and aarch64 | Scalar, AVX2+FMA, AVX-512 and NEON TUs compile through Cargo and pass numerical parity tests; ABI version handshake is enforced at startup. |
+| SIMD dispatch safety | Ready | Runtime detection (`is_x86_feature_detected!` / `is_aarch64_feature_detected!`); AVX2 kernels only selected when FMA is present, NEON only when detected, otherwise Scalar. |
+| ARM NEON | Validated on aarch64 Linux | NEON parity passes under QEMU (Session 13) and the full suite passes natively on aarch64 Linux (Session 14 and `REMAINING_WORK.md` RW-05); aarch64 NEON benchmark numbers are in `PERFORMANCE.md` §8. A physical ARM board is still outstanding. |
 | Standalone CMake C++ test | Ready on x86_64 | `ctest --test-dir build-cpp-verify`: 1/1 passed with MSVC 19.52, CMake 4.5.1, and Ninja 1.13.2 (2026-12-15). |
 | AI inference | Ready (functionally) | GGUF v2/v3 loader, tokenizer, sampler, GQA, KV cache, and transformer tests pass; 48/48 greedy parity vs `llama.cpp b13269` was recorded on real `stories15M` Q4_0/Q8_0 models. |
 | AI parity re-run | **Pending** | Must be repeated after the latest SIMD/attention dispatcher changes; no GGUF model or `llama.cpp` binary is available locally. |
@@ -50,7 +50,7 @@ Each open gate below is defined in full - scope, dependencies, and acceptance cr
 
 | Gate | Why it is open | Exit criterion |
 | --- | --- | --- |
-| ARM NEON runtime validation | No aarch64 hardware in this environment | NEON parity tests pass on real aarch64 hardware (native or emulated with documented caveats). |
+| ARM NEON runtime validation | Native aarch64 Linux is validated, but no physical ARM board or NEON perf characterization on real hardware | NEON parity tests pass on a physical aarch64 board (native aarch64 Linux already passes). |
 | GGUF `llama.cpp` parity re-run | No model or reference binary available locally | 48/48 (or better) exact greedy tokens on Q4_0 and Q8_0 after the latest dispatcher changes. |
 | Physical 2-host LAN soak | Requires two machines | Sustained distributed workload over real network with worker kill/failover, documented in `DEVELOPMENT_STATUS.md`. |
 | Signed release provenance | Requires GPG/Sigstore keys | Release artifacts signed/attested in CI with verifiable provenance. |
@@ -79,7 +79,7 @@ Declare `v1.0.0` only when all of the following are true:
 - [ ] A physical 2-host distributed soak test passes with failover.
 - [ ] Release artifacts are signed/attested and the SBOM is published.
 - [ ] Remaining Medium/Low audit items are fixed or explicitly accepted with rationale.
-- [ ] `PERFORMANCE.md`, `DEVELOPMENT_STATUS.md`, and `CHANGELOG.md` reflect the release commit.
+- [x] `PERFORMANCE.md`, `DEVELOPMENT_STATUS.md`, and `CHANGELOG.md` reflect the release commit.
 
 ## 6. Support and Rollback
 

@@ -1,7 +1,40 @@
 # JX-VGPU Development Status
 
 **Last Updated:** 2026-12-15  
-**Current Phase:** Production Completion — **Phase R3 (CPU & SIMD Optimization)** (SIMD + parallel normalization/activation and GQA attention complete) with **audit remediation in progress** (Session 12: benchmark sub-benchmarks, SDK surface, Python packaging)
+**Current Phase:** Production Completion — **Phase R3 (CPU & SIMD Optimization)** complete; **audit remediation closed out** with release-documentation refresh (Session 14: native aarch64 validation, aarch64 NEON benchmarks, RW-07 docs refresh)
+
+---
+
+## Session 14 Report — Native aarch64 Validation, NEON Benchmarks & Release Documentation Refresh (2026-12-15)
+
+### 1. Completed in This Session
+- **Native aarch64 execution (no QEMU):** re-ran the Rust gates on an aarch64 Linux host: `cargo fmt --all -- --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings, and `cargo test --workspace --no-fail-fast` = 32 suites, 60 passed, 1 ignored, 0 failed.
+- **First aarch64 NEON performance numbers:** recorded in `PERFORMANCE.md` §8 from the live `jxvgpu benchmark` suite (matmul 8.26x / 171.74 GFLOP/s, softmax 3.08x, GELU 2.93x, LayerNorm 2.66x, RMSNorm 2.38x at 1T SIMD), together with the rows that measured slower than scalar (recorded, not hidden).
+- **Release documentation refresh (RW-07):** `PERFORMANCE.md` (new aarch64 section with host attribution), `CHANGELOG.md` (consolidated dated `0.1.0` release section), `PRODUCTION_READINESS.md` (matrix and verdict reconciled), and this report.
+
+### 2. Environment and Honesty Caveat
+| Item | Value |
+| --- | --- |
+| Host | aarch64 Linux container, 16 physical / 16 logical cores (SMT disabled), 31.37 GiB RAM, L1d 64 KiB / L2 2048 KiB / L3 36864 KiB |
+| OS | Linux `6.12.120` (aarch64) |
+| Rust | 1.100.1 (`aarch64-unknown-linux-gnu`) |
+| C/C++ | clang 19.1.7 via zig 0.14.1 `cc` |
+| C++ kernel ABI | 0.5.0 (`--release`) |
+| Detected SIMD | ARM NEON |
+
+This is native aarch64 execution, but on a shared container host: absolute timings vary with host load, and it does not replace validation on a physical ARM board. Windows x86_64 evidence comes from earlier sessions on the reference Windows host.
+
+### 3. Validation
+| Suite | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | PASS (clean) |
+| Strict lints | `cargo clippy --workspace --all-targets -- -D warnings` | PASS (0 warnings) |
+| Rust workspace | `cargo test --workspace --no-fail-fast` | PASS (32 suites, 60 passed, 1 ignored, 0 failed) |
+| CLI doctor | `jxvgpu doctor` | PASS (10/10 checks, NEON tier, ABI 0.5.0) |
+| Benchmarks | `jxvgpu benchmark` | PASS (recorded in `PERFORMANCE.md` §8) |
+| Version | `jxvgpu --version` | `jxvgpu 0.1.0` |
+
+The clean-checkout C++ ABI/CTest, C++ RAII SDK, Python SDK and distributed mTLS self-test results are recorded in `REMAINING_WORK.md` RW-05; the earlier QEMU-emulated NEON parity run is the Session 13 report.
 
 ---
 

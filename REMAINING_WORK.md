@@ -2,7 +2,7 @@
 
 **Product:** JX-VGPU - Native CPU Virtual GPU & Distributed Compute Engine
 **Version:** `0.1.0` release candidate
-**Reconciled against:** `806d055` on branch `temp` (2026-12-15)
+**Reconciled against:** `main` at the Session 14 release-documentation refresh (2026-12-15)
 **Owner document for:** every open item between the current release candidate and `v1.0.0` GA
 
 This document defines each remaining item with its goal, scope, dependencies, and exit criteria. `PRODUCTION_READINESS.md` records readiness; `ROADMAP.md` records phases; `AUDIT_REPORT.md` records the original read-only audit (performed at commit `17bb47c`). This file is the single place where the *remaining* work is specified and dispositioned.
@@ -62,7 +62,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ## 3. Open Item Definitions
 
 ### RW-01 - ARM NEON runtime validation
-**Priority:** P0 **Status:** PARTIAL - validated natively on aarch64 Linux (workspace tests, standalone C++ ABI test, C++/Python SDKs and CLI all pass without QEMU), in addition to the earlier QEMU record; a physical ARM board and NEON performance numbers are still outstanding. **Audit:** JXV-H04 (residual)
+**Priority:** P0 **Status:** PARTIAL - validated natively on aarch64 Linux (workspace tests, standalone C++ ABI test, C++/Python SDKs and CLI all pass without QEMU), NEON performance numbers are now recorded in `PERFORMANCE.md` §8, in addition to the earlier QEMU record; a physical ARM board is still outstanding. **Audit:** JXV-H04 (residual)
 
 **Goal.** Prove that the ARM NEON kernels execute correctly, or explicitly stop claiming ARM support.
 
@@ -183,7 +183,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ---
 
 ### RW-07 - Release documentation refresh
-**Priority:** P0 **Status:** OPEN **Audit:** -
+**Priority:** P0 **Status:** CLOSED - `PERFORMANCE.md` (aarch64 NEON section with host attribution), `DEVELOPMENT_STATUS.md` (Session 14 report), `CHANGELOG.md` (single dated `0.1.0` section; no `[Unreleased]` left), and `PRODUCTION_READINESS.md` refreshed and reconciled against HEAD; `jxvgpu --version` reports `0.1.0` and `scripts/package-release.sh` produces `jxvgpu-0.1.0-linux-aarch64.tar.gz`. **Audit:** -
 
 **Goal.** Documentation describes the release commit, not an earlier one.
 

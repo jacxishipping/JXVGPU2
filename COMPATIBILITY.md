@@ -19,10 +19,10 @@ JX-VGPU strictly separates four distinct engineering domains and never conflates
 | --- | --- | --- | --- |
 | Windows 10 / 11 / Server | `x86_64` | Rust MSVC + MSVC C++20 / CMake | **Primary Target (Active in Phase 1)** |
 | Linux (Native & WSL2) | `x86_64` | Rust GNU + GCC/Clang C++20 / CMake | **Primary Target (Supported in Phase 1 code; CI planned Phase 9)** |
-| Linux | `aarch64` | Rust GNU + GCC/Clang C++20 | **Validated under QEMU user-mode emulation (Phase R3, 2026-12-15); native aarch64 hardware validation pending** |
+| Linux | `aarch64` | Rust GNU + GCC/Clang C++20 | **Validated natively on aarch64 Linux (Phase R3, 2026-12-15) and under QEMU; physical ARM board validation pending** |
 | macOS | `aarch64` / `x86_64` | Rust + Apple Clang | **Future Target** |
 
-> **ARM64 emulation caveat:** the `aarch64` entry was validated by cross-compiling with `aarch64-linux-gnu-g++` and running the Rust workspace suite and the C++20 ABI/CTest suite through QEMU user-mode emulation on an x86_64 host. This proves NEON numerical parity, not native ARM performance or hardware feature detection. Native aarch64 hardware validation remains open (RW-01).
+> **ARM64 caveat:** the `aarch64` entry was first validated by cross-compiling with `aarch64-linux-gnu-g++` and running the Rust workspace suite and the C++20 ABI/CTest suite through QEMU user-mode emulation on an x86_64 host. It has since been executed natively on an aarch64 Linux host (full workspace suite, C++ ABI, SDKs, CLI and benchmarks - see `DEVELOPMENT_STATUS.md` Session 14 and `PERFORMANCE.md` §8). NEON numerical parity and native execution are proven; NEON performance on a physical ARM board is still unmeasured, and no claim of ARM GPU-equivalent capability is made. Physical aarch64 board validation remains open (RW-01).
 
 ## 3. Data Type Hardware Honesty
 

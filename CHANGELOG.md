@@ -4,7 +4,11 @@ All notable changes to JX-VGPU will be documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-15
+
+> Consolidated release-candidate entry: `0.1.0` has not been tagged. The 2026-12-14 snapshot
+> and the later RC hardening (SIMD/NEON kernels, SDK surface, packaging, audit remediation)
+> are recorded together under this release.
 
 ### Added
 - C++20 SIMD LayerNorm, Softmax, and GELU kernels for Scalar, AVX2+FMA, AVX-512F, and ARM NEON, with Rust FFI/dispatcher wrappers and tensor/attention integration.
@@ -26,8 +30,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Tensor normalization/activation operations and GQA attention softmax now dispatch through the SIMD kernel bridge; the kernel catalog reports SIMD and parallel support for Softmax, GELU, LayerNorm, and RMSNorm.
 - `CommandQueue` enqueue semantics are documented explicitly: queued commands may execute concurrently, so dependent kernels require a `synchronize` between them.
-
-## [0.1.0] - 2026-12-14
 
 ### Added — Phase 0 (Research & Architecture)
 - System architecture specification (`ARCHITECTURE.md`) and ADR-001 (`docs/architecture/adr-001-workspace-and-abi.md`).
