@@ -22,6 +22,17 @@ JX-VGPU maintains an unambiguous architectural boundary between four separate en
 - **Kernel Compilation:** Requires LLVM/Clang OpenCL C frontend (`libclang` / SPIR-V backend) to JIT-compile user OpenCL kernels into native x86_64/aarch64 machine code with work-item vectorization (similar to PoCL's whole-function vectorization).
 - **Assessment:** **Highest feasibility** among third-party compute standards because OpenCL explicitly recognizes CPU devices (`CL_DEVICE_TYPE_CPU`) and host-backed memory semantics without misrepresenting VRAM.
 
+#### 2.1.1 PoCL inspection (upstream `pocl/pocl`, MIT)
+
+PoCL is a conformant OpenCL 3.0 implementation for CPU and Level Zero GPU targets. Read from the upstream tree:
+
+- **Driver model:** a backend implements `struct pocl_device_ops` (`lib/CL/pocl_cl.h`): command `submit`/`join`/`flush`, event `notify`/`broadcast`/`wait_event`/`update_event`/`free_event_data`, memory `alloc_mem_obj`/`free`/`read`/`write`/`copy`/`map_mem`/`unmap_mem`/SVM allocation, and device init/deinit. Reference backends are `lib/CL/devices/pthread` (CPU), `basic`, `remote`, `proxy`; `almaif`, `tce` and `ttasim` are examples of custom accelerator targets.
+- **Kernel compilation:** PoCL compiles OpenCL C with Clang/LLVM (it can also ingest SPIR-V). That external toolchain is the dominant integration cost - far larger than writing a driver.
+- **Two ways JX-VGPU could relate to PoCL:**
+  1. *ICD only:* ship unmodified PoCL so OpenCL applications run on the CPU. Cheap, but JX-VGPU adds nothing and the user never touches its queues or memory engine.
+  2. *JX-VGPU as a PoCL device:* implement `pocl_device_ops` backed by `jxvgpu-scheduler`/`jxvgpu-memory`/`jxvgpu-device`, so OpenCL work-groups execute as JX tasks on virtual devices while PoCL supplies the compiler and conformance tests. This is the interesting option and keeps compatibility code out of the core runtime.
+- **Effort:** medium for the driver surface, large for the LLVM-based compiler dependency, large again for conformance. **Recommendation:** research only; if pursued, prototype option 2 modeled on the `pthread` driver with a restricted OpenCL C subset, as a separate feature crate, never advertised until conformance passes.
+
 ### 2.2 SPIR-V Compute Shader Translation
 - **Mechanism:** Parse binary SPIR-V compute modules (e.g., via `rspirv` / `naga`) and lower structured control flow + storage buffer bindings to LLVM IR or C++20 SIMD kernels executed over `jxvgpu-scheduler`.
 - **Assessment:** Clean portable intermediate representation for Vulkan Compute / WebGPU compute shaders, avoiding vendor lock-in while keeping compilation isolated from the runtime core.
