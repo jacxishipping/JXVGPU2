@@ -9,11 +9,12 @@
 
 ### 1. Completed in This Session
 - **Native aarch64 execution (no QEMU):** re-ran the Rust gates on an aarch64 Linux host: `cargo fmt --all -- --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings, and `cargo test --workspace --no-fail-fast` = 32 suites, 60 passed, 1 ignored, 0 failed.
-- **First aarch64 NEON performance numbers:** recorded in `PERFORMANCE.md` §8 from the live `jxvgpu benchmark` suite (matmul 8.26x / 171.74 GFLOP/s, softmax 3.08x, GELU 2.93x, LayerNorm 2.66x, RMSNorm 2.38x at 1T SIMD), together with the rows that measured slower than scalar (recorded, not hidden).
+- **First aarch64 NEON performance numbers:** recorded in `PERFORMANCE.md` §8 from the live `jxvgpu benchmark` suite (post-fix run: matmul 6.91x / 144.28 GFLOP/s, softmax 3.05x, GELU 2.92x, LayerNorm 2.67x, RMSNorm 2.48x at 1T SIMD), together with the rows that measured slower than scalar (recorded, not hidden).
 - **Release documentation refresh (RW-07):** `PERFORMANCE.md` (new aarch64 section with host attribution), `CHANGELOG.md` (consolidated dated `0.1.0` release section), `PRODUCTION_READINESS.md` (matrix and verdict reconciled), and this report.
 - **GGUF `llama.cpp` parity re-run (RW-02):** 48/48 greedy tokens matched `llama.cpp` b13269 exactly on both `stories15M` Q4_0 and Q8_0; throughput recorded (JX-VGPU decode 597.6/581.2 tok/s vs `llama.cpp` 2342.5/2086.6 tok/s).
 - **Thread-scaling fix:** chased the 16-thread decode collapse to lost condvar wakeups plus thundering-herd `notify_all` in the executor, and to chunk counts that grew with worker count in the AI layer. After the fix, `stories15M` Q4_0 decode scales 403.7 (1T) → 647.7 (4T) → 692.2 (16T) tok/s, where 16T previously measured 40.6 tok/s; greedy parity with `llama.cpp` is unchanged. Details in `PERFORMANCE.md` §10.
-- **1T kernel gap investigation:** NEON matvec ILP rewrites regressed decode ~10% and were reverted (baseline re-measured at 399-400 tok/s). The remaining 3.9x gap vs `llama.cpp` at 1T is instruction-set level: `llama.cpp` uses ARMv8.2 `SDOT` on Q8_0-quantized activations (`DOTPROD = 1` on this host), while JX-VGPU widens int8 to f32. Recorded in `PERFORMANCE.md` §11.
+- **1T kernel gap investigation:** NEON matvec ILP rewrites regressed decode ~10% and were reverted (baseline re-measured at 399-400 tok/s). The gap vs `llama.cpp` at 1T was instruction-set level (`DOTPROD = 1` on this host, `llama.cpp` uses `SDOT` on Q8 activations).
+- **ARMv8.2-A SDOT path implemented:** new `+dotprod` translation unit with runtime dispatch, per-16 activation quantization and a Q4_0 residual term. Decode on `stories15M` Q4_0: 397-400 → 690-700 tok/s (1T) and 692 → 1005-1019 tok/s (16T), with 48/48 greedy parity preserved on Q4_0 and Q8_0. Recorded in `PERFORMANCE.md` §11.
 
 ### 2. Environment and Honesty Caveat
 | Item | Value |

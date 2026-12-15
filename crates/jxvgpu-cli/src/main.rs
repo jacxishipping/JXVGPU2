@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use jxvgpu_core::{detect_cpu_capabilities, RuntimeConfig, SimdTier};
+use jxvgpu_core::{detect_cpu_capabilities, RuntimeConfig};
 use jxvgpu_dist_coordinator::{ClusterCoordinator, CoordinatorConfig};
 use jxvgpu_dist_transport::{
     build_mtls_client_config, build_mtls_server_config, ClusterPki, WorkerIdentityKey,
@@ -11,8 +11,7 @@ use jxvgpu_dist_transport::{
 use jxvgpu_dist_worker::{spawn_worker_node, WorkerNodeConfig};
 use jxvgpu_monitor::TelemetryCollector;
 use jxvgpu_runtime::{
-    BenchmarkCaseResult, BenchmarkReport, CheckStatus, GenerationConfig, JxVgpuRuntime,
-    RUNTIME_VERSION,
+    BenchmarkReport, CheckStatus, GenerationConfig, JxVgpuRuntime, RUNTIME_VERSION,
 };
 
 #[derive(Parser)]
@@ -1344,6 +1343,8 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use jxvgpu_core::SimdTier;
+    use jxvgpu_runtime::BenchmarkCaseResult;
 
     fn temp_config_path(tag: &str) -> std::path::PathBuf {
         std::env::temp_dir()

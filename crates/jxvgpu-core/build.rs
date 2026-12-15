@@ -26,6 +26,10 @@ fn main() {
         .join("cpp")
         .join("kernels")
         .join("kernels_neon.cpp");
+    let cpp_dotprod_src = repo_root
+        .join("cpp")
+        .join("kernels")
+        .join("kernels_dotprod.cpp");
 
     println!(
         "cargo:rerun-if-changed={}",
@@ -36,6 +40,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", cpp_avx2_src.display());
     println!("cargo:rerun-if-changed={}", cpp_avx512_src.display());
     println!("cargo:rerun-if-changed={}", cpp_neon_src.display());
+    println!("cargo:rerun-if-changed={}", cpp_dotprod_src.display());
 
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let is_release = std::env::var("PROFILE").as_deref() == Ok("release");
@@ -122,4 +127,28 @@ fn main() {
         }
     }
     avx512.compile("jxvgpu_kernels_avx512");
+
+    // 4. ARMv8.2-A dot-product translation unit. On aarch64 it is compiled with dotprod enabled;
+    //    everywhere else the file's __ARM_FEATURE_DOTPROD guard reduces it to UNSUPPORTED_ISA
+    //    stubs, so the symbols always exist for the FFI layer.
+    let mut dot = cc::Build::new();
+    dot.cpp(true).include(&cpp_include).file(&cpp_dotprod_src);
+    if is_release {
+        dot.define("NDEBUG", None);
+    }
+    if is_msvc {
+        dot.flag("/std:c++20")
+            .flag("/EHsc")
+            .flag("/W4")
+            .flag("/permissive-");
+    } else {
+        dot.flag("-std=c++20")
+            .flag("-Wall")
+            .flag("-Wextra")
+            .flag("-Wpedantic");
+        if target_arch == "aarch64" {
+            dot.flag("-mcpu=generic+dotprod");
+        }
+    }
+    dot.compile("jxvgpu_kernels_dotprod");
 }

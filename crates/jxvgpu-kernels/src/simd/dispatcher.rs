@@ -301,6 +301,9 @@ impl SimdDispatcher {
         match (self.selected_isa, self.has_f16c) {
             (SimdTier::Avx512, true) => CppKernelBridge::matvec_q8_0_f32_avx512(w_q8_bytes, x, out),
             (SimdTier::Avx2Fma, true) => CppKernelBridge::matvec_q8_0_f32_avx2(w_q8_bytes, x, out),
+            (SimdTier::Neon, _) if dotprod_available() => {
+                CppKernelBridge::matvec_q8_0_f32_dotprod(w_q8_bytes, x, out)
+            }
             (SimdTier::Neon, _) => CppKernelBridge::matvec_q8_0_f32_neon(w_q8_bytes, x, out),
             _ => CppKernelBridge::matvec_q8_0_f32_scalar(w_q8_bytes, x, out),
         }
@@ -316,8 +319,137 @@ impl SimdDispatcher {
         match (self.selected_isa, self.has_f16c) {
             (SimdTier::Avx512, true) => CppKernelBridge::matvec_q4_0_f32_avx512(w_q4_bytes, x, out),
             (SimdTier::Avx2Fma, true) => CppKernelBridge::matvec_q4_0_f32_avx2(w_q4_bytes, x, out),
+            (SimdTier::Neon, _) if dotprod_available() => {
+                CppKernelBridge::matvec_q4_0_f32_dotprod(w_q4_bytes, x, out)
+            }
             (SimdTier::Neon, _) => CppKernelBridge::matvec_q4_0_f32_neon(w_q4_bytes, x, out),
             _ => CppKernelBridge::matvec_q4_0_f32_scalar(w_q4_bytes, x, out),
+        }
+    }
+}
+
+/// True when the host CPU implements ARMv8.2-A integer dot-product instructions.
+///
+/// The dot-product kernels live in a translation unit compiled with `+dotprod`, so they are only
+/// safe to call after this runtime check.
+fn dotprod_available() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        std::arch::is_aarch64_feature_detected!("dotprod")
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q4_weights(rows: usize, blocks: usize) -> Vec<u8> {
+        let mut w = Vec::new();
+        for r in 0..rows {
+            for b in 0..blocks {
+                w.extend_from_slice(&0x3C00u16.to_le_bytes()); // f16 1.0
+                for i in 0..16usize {
+                    w.push(((r * 7 + b * 3 + i) % 251) as u8);
+                }
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn dotprod_q4_0_matvec_matches_scalar_reference() {
+        if !dotprod_available() {
+            return;
+        }
+        let rows = 288;
+        let blocks = 9;
+        let w = q4_weights(rows, blocks);
+        let x: Vec<f32> = (0..blocks * 32)
+            .map(|i| ((i as f32) * 0.37).sin() * 2.0)
+            .collect();
+
+        let mut reference = vec![0.0f32; rows];
+        let mut dotprod = vec![0.0f32; rows];
+        CppKernelBridge::matvec_q4_0_f32_scalar(&w, &x, &mut reference).expect("scalar");
+        CppKernelBridge::matvec_q4_0_f32_dotprod(&w, &x, &mut dotprod).expect("dotprod");
+        for r in 0..rows {
+            let tol = 1e-3 * reference[r].abs().max(1.0);
+            assert!(
+                (reference[r] - dotprod[r]).abs() <= tol,
+                "row {r}: scalar={} dotprod={}",
+                reference[r],
+                dotprod[r]
+            );
+        }
+    }
+
+    fn q8_weights(rows: usize, blocks: usize) -> Vec<u8> {
+        let mut w = Vec::new();
+        for r in 0..rows {
+            for b in 0..blocks {
+                w.extend_from_slice(&0x3C00u16.to_le_bytes()); // f16 1.0
+                for i in 0..32usize {
+                    w.push((((r * 5 + b * 11 + i) % 251) as i32 - 125) as u8);
+                }
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn dotprod_q8_0_matvec_matches_quantized_reference() {
+        if !dotprod_available() {
+            return;
+        }
+        let rows = 64;
+        let blocks = 9;
+        let w = q8_weights(rows, blocks);
+        let x: Vec<f32> = (0..blocks * 32)
+            .map(|i| ((i as f32) * 0.23).cos() * 1.5)
+            .collect();
+        let mut dotprod = vec![0.0f32; rows];
+        CppKernelBridge::matvec_q8_0_f32_dotprod(&w, &x, &mut dotprod).expect("dotprod");
+
+        // Independent reference: per-16 activation quantization (round half away from zero,
+        // matching vcvta) with f64 accumulation. This checks the SDOT arithmetic and layout
+        // exactly, not the (expected) int8 quantization error against an FP32 dot.
+        let mut qx = vec![0i8; blocks * 32];
+        let mut dx = vec![0f64; blocks * 2];
+        for b in 0..blocks * 2 {
+            let xb = &x[b * 16..b * 16 + 16];
+            let amax = xb.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let d = amax / 127.0;
+            dx[b] = d as f64;
+            for (i, v) in xb.iter().enumerate() {
+                qx[b * 16 + i] = if d == 0.0 {
+                    0
+                } else {
+                    ((v / d).round() as i32).clamp(-128, 127) as i8
+                };
+            }
+        }
+        for (r, got) in dotprod.iter().enumerate() {
+            let mut expect = 0f64;
+            for b in 0..blocks {
+                let base = (r * blocks + b) * 34;
+                let mut s_lo = 0f64;
+                let mut s_hi = 0f64;
+                for i in 0..16 {
+                    s_lo += (w[base + 2 + i] as i8) as f64 * qx[b * 32 + i] as f64;
+                    s_hi += (w[base + 2 + 16 + i] as i8) as f64 * qx[b * 32 + 16 + i] as f64;
+                }
+                // every weight scale in this fixture is f16 1.0
+                expect += dx[b * 2] * s_lo + dx[b * 2 + 1] * s_hi;
+            }
+            let tol = 1e-4 * expect.abs().max(1.0);
+            assert!(
+                (*got as f64 - expect).abs() <= tol,
+                "row {r}: expect={expect} got={got}"
+            );
         }
     }
 }

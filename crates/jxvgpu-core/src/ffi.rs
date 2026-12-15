@@ -398,6 +398,21 @@ extern "C" {
         out_rows: usize,
         blocks_per_row: usize,
     ) -> i32;
+
+    fn jxvgpu_kernel_matvec_q8_0_f32_dotprod(
+        w_q8: *const core::ffi::c_void,
+        x: *const f32,
+        out: *mut f32,
+        out_rows: usize,
+        blocks_per_row: usize,
+    ) -> i32;
+    fn jxvgpu_kernel_matvec_q4_0_f32_dotprod(
+        w_q4: *const core::ffi::c_void,
+        x: *const f32,
+        out: *mut f32,
+        out_rows: usize,
+        blocks_per_row: usize,
+    ) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1569,6 +1584,50 @@ impl CppKernelBridge {
             )
         };
         map_status(st, "jxvgpu_kernel_matvec_q4_0_f32_neon")
+    }
+
+    /// ARMv8.2-A dot-product variants (compiled only on aarch64; dispatched when the CPU
+    /// advertises dot-product support).
+    pub fn matvec_q8_0_f32_dotprod(w_bytes: &[u8], x: &[f32], out: &mut [f32]) -> JxResult<()> {
+        Self::ensure_neon()?;
+        let bpr = Self::check_matvec_quant(
+            w_bytes.len(),
+            x.len(),
+            out.len(),
+            34,
+            "matvec_q8_0_f32_dotprod",
+        )?;
+        let st = unsafe {
+            jxvgpu_kernel_matvec_q8_0_f32_dotprod(
+                w_bytes.as_ptr() as *const core::ffi::c_void,
+                x.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+                bpr,
+            )
+        };
+        map_status(st, "jxvgpu_kernel_matvec_q8_0_f32_dotprod")
+    }
+
+    pub fn matvec_q4_0_f32_dotprod(w_bytes: &[u8], x: &[f32], out: &mut [f32]) -> JxResult<()> {
+        Self::ensure_neon()?;
+        let bpr = Self::check_matvec_quant(
+            w_bytes.len(),
+            x.len(),
+            out.len(),
+            18,
+            "matvec_q4_0_f32_dotprod",
+        )?;
+        let st = unsafe {
+            jxvgpu_kernel_matvec_q4_0_f32_dotprod(
+                w_bytes.as_ptr() as *const core::ffi::c_void,
+                x.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+                bpr,
+            )
+        };
+        map_status(st, "jxvgpu_kernel_matvec_q4_0_f32_dotprod")
     }
 
     fn check_matvec_dense(

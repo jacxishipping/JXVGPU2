@@ -218,12 +218,24 @@ While comparing against `llama.cpp` (§9), decode throughput collapsed as thread
 
 Greedy output remains 48/48 identical to `llama.cpp` after the change. The scheduler micro-benchmark also improved at 16 threads from 23.3 µs to 7.6 µs per submitted task.
 
-## 11. Single-Thread Kernel Gap Investigation (2026-12-15)
+## 11. ARMv8.2-A SDOT Quantized Matvec (2026-12-15)
 
-After §10 the remaining gap is per-thread kernel efficiency: on `stories15M` Q4_0, 1-thread decode is ~400 tok/s for JX-VGPU vs ~1553 tok/s for `llama.cpp` b13269 on this host (3.9x).
+After §10 the remaining gap was per-thread kernel efficiency: on `stories15M` Q4_0, 1-thread decode was ~400 tok/s vs ~1553 tok/s for `llama.cpp` b13269 on this host.
 
-**What was measured.** Rewriting the NEON matvec kernels (`f32`, `f16`, `q8_0`, `q4_0`) to use four independent accumulators, and converting FP16 weights with hardware `vcvt_f32_f16` instead of scalar bit manipulation, made decode ~10% *slower* (400 -> 350-360 tok/s across three consistent runs). The changes were reverted; the baseline was re-measured at 399-400 tok/s to rule out host drift.
+**Why the gap was structural.** `llama.cpp` reports `DOTPROD = 1` on this host: its arm64 build uses ARMv8.2-A integer dot-product instructions (`SDOT`/`UDOT`, 4 int8 MACs per lane per instruction) on Q8-quantized activations. The NEON-only path widens int8 to f32 and uses FP32 FMA, capping arithmetic throughput roughly 4x lower. A first attempt that only rewrote the NEON matvec loops with four independent accumulators and hardware `vcvt_f32_f16` measured ~10% *slower* and was reverted - the instruction set, not the ILP, was the limit.
 
-**Why the gap is structural.** `llama.cpp` reports `DOTPROD = 1` on this host: its arm64 build uses the ARMv8.2-A integer dot-product instructions (`SDOT`/`UDOT`, 4 int8 MACs per lane per instruction) on Q8_0-quantized activations. JX-VGPU's NEON path widens int8 to f32 and uses FP32 FMA, which caps arithmetic throughput roughly 4x lower - matching the observed ratio. No amount of accumulator unrolling fixes an instruction-set difference.
+**What was implemented.**
+- `cpp/kernels/kernels_dotprod.cpp`, compiled as its own translation unit with `-mcpu=generic+dotprod` on aarch64 (other targets get `UNSUPPORTED_ISA` stubs), with `vdotq_s32` kernels for Q4_0 and Q8_0 weights.
+- Activation quantization once per matvec call (reused across all output rows): a primary int8 term with one scale per 16 elements, plus - for Q4_0 - a residual int8 term per 32-element block (`x ~= d1*q1 + d2*q2`). The residual costs two extra SDOT per block and brings the activation error to ~1e-4 relative.
+- Runtime dispatch in `SimdDispatcher` via `is_aarch64_feature_detected!("dotprod")`, falling back to the existing NEON kernels. The dot-product TU is only called after that check.
 
-**What closing it requires (not done).** A runtime-dispatched SDOT path: quantize the activation vector to Q8_0 blocks, add `q4_0 x q8_0` / `q8_0 x q8_0` integer dot kernels in a translation unit compiled for `armv8.2-a+dotprod`, and select them only when the CPU advertises dot-product support (falling back to the current NEON kernels). This also needs per-host validation of the quantization parity tolerances.
+**Measured (`stories15M` Q4_0, 256 tokens, decode tok/s):**
+
+| Threads | Before (NEON) | After (SDOT) |
+| --- | --- | --- |
+| 1 | 397-400 | **690-700** |
+| 16 | 692 (post-§10) | **1005-1019** |
+
+Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15M` Q4_0 and Q8_0, so the residual quantization was sufficient to keep token-exact output. The remaining gap to `llama.cpp` at 1T (~700 vs ~1553 tok/s) is now kernel micro-architecture (multi-row blocking, weight repacking, wider dot-product scheduling) rather than an instruction-set mismatch.
+
+**Kernel tests.** `dotprod_q4_0_matvec_matches_scalar_reference` (1e-3 relative vs the FP32 scalar kernel, realistic 288x9 dimensions) and `dotprod_q8_0_matvec_matches_quantized_reference` (exact simulation of the per-16 quantization with f64 accumulation) run when the host advertises dot-product support.

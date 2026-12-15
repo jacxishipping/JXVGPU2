@@ -440,12 +440,13 @@ mod tests {
 
         let observed = Arc::new(AtomicBool::new(false));
         let o = Arc::clone(&observed);
-        queue
+        let consumer = queue
             .enqueue_with_dependencies("consumer", &[1], &[], move |_| {
                 o.store(wrote.load(Ordering::SeqCst), Ordering::SeqCst);
                 Ok(())
             })
             .expect("consumer");
+        consumer.wait().expect("consumer done");
         assert!(
             observed.load(Ordering::SeqCst),
             "reader must run only after the writer completed"
