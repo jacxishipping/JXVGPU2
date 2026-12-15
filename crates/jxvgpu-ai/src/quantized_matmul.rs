@@ -465,7 +465,7 @@ impl QuantizedWeightMatrix {
                 let w_chunk = unsafe {
                     std::slice::from_raw_parts(pb.get().add(o_start * row_bytes), rows * row_bytes)
                 };
-                if fmt == WeightFormat::Q4_0 && seq_len > 1 {
+                if seq_len > 1 && matches!(fmt, WeightFormat::Q4_0 | WeightFormat::Q8_0) {
                     // Multi-token path: one kernel call for the whole chunk, so each weight block
                     // is loaded once per four tokens instead of once per token.
                     // SAFETY: `input` is read-only; the strided output view starts at `o_start`
@@ -478,9 +478,14 @@ impl QuantizedWeightMatrix {
                             (seq_len - 1) * out_f + rows,
                         )
                     };
-                    return disp.dispatch_matmul_q4_0_f32_multi(
-                        w_chunk, x_all, out_view, rows, out_f, seq_len,
-                    );
+                    return match fmt {
+                        WeightFormat::Q4_0 => disp.dispatch_matmul_q4_0_f32_multi(
+                            w_chunk, x_all, out_view, rows, out_f, seq_len,
+                        ),
+                        _ => disp.dispatch_matmul_q8_0_f32_multi(
+                            w_chunk, x_all, out_view, rows, out_f, seq_len,
+                        ),
+                    };
                 }
                 for s in 0..seq_len {
                     // SAFETY: `input` is read-only; output slice `out[s * out_f + o_start .. o_end]` is disjoint across workers;

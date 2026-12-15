@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - ARMv8.2-A SDOT quantized matvec kernels (`Q4_0`, `Q8_0`) in a `+dotprod` translation unit with runtime dispatch and NEON fallback, plus residual activation quantization to keep greedy parity. On aarch64 `stories15M` Q4_0 decode improved from ~400 to ~700 tok/s at 1 thread and from ~690 to ~1010 tok/s at 16 threads, with output still 48/48 identical to `llama.cpp`.
 - Hardware FP16 conversion (`vcvt_f32_f16`) with two accumulators in the NEON F16 matvec used by the LM head (+5% 1-thread decode).
 - Multi-token Q4_0 SDOT matmul kernel (`jxvgpu_kernel_matmul_q4_0_f32_dotprod`) that reuses each weight block across four prompt tokens; the prefill path now calls it once per chunk (+19% prefill at 4 threads, 5,120 tok/s on a 101-token prompt).
+- The same multi-token prefill path for Q8_0 weights (2.24x prefill over the per-token GEMV fallback on a 3B Q8_0 model at 16 threads).
 - C++20 SIMD LayerNorm, Softmax, and GELU kernels for Scalar, AVX2+FMA, AVX-512F, and ARM NEON, with Rust FFI/dispatcher wrappers and tensor/attention integration.
 - `jxvgpu benchmark norm --elements N` comparing Scalar 1T vs best SIMD 1T for LayerNorm, RMSNorm, Softmax, and GELU; measured AVX-512 speedups of 3.05x, 3.83x, 9.26x, and 14.61x respectively at `N=262,144`.
 - NEON backend plus SIMD/multi-row matvec, reduction, and RMSNorm kernels (ABI `0.5.0`).

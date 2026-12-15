@@ -391,6 +391,34 @@ impl SimdDispatcher {
         }
         Ok(())
     }
+
+    /// Multi-token Q8_0 matmul with a strided output view (`out[s * out_stride + o]`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_matmul_q8_0_f32_multi(
+        &self,
+        w_q8_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        out_rows: usize,
+        out_stride: usize,
+        seq_len: usize,
+    ) -> JxResult<()> {
+        if seq_len == 0 {
+            return Ok(());
+        }
+        if dotprod_available() && matches!(self.selected_isa, SimdTier::Neon) {
+            return CppKernelBridge::matmul_q8_0_f32_dotprod(
+                w_q8_bytes, x, out, out_rows, out_stride, seq_len,
+            );
+        }
+        let in_cols = x.len() / seq_len;
+        for s in 0..seq_len {
+            let x_row = &x[s * in_cols..(s + 1) * in_cols];
+            let out_row = &mut out[s * out_stride..s * out_stride + out_rows];
+            self.dispatch_matvec_q8_0_f32(w_q8_bytes, x_row, out_row)?;
+        }
+        Ok(())
+    }
 }
 
 /// True when the host CPU implements ARMv8.2-A integer dot-product instructions.

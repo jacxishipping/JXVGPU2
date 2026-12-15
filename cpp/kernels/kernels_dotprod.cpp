@@ -93,7 +93,7 @@ void quantize_primary(const float* x, size_t blocks16, int8_t* q1, float* d1, fl
             isum = vaddq_s32(isum, vpaddlq_s16(vmovl_s8(q)));
             vst1_s8(q1 + b * 16 + i, q);
         }
-        s1[b] = static_cast<float>(vaddvq_s32(isum));
+        if (s1 != nullptr) s1[b] = static_cast<float>(vaddvq_s32(isum));
     }
 }
 
@@ -357,6 +357,63 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_dotprod(
     return JXVGPU_STATUS_OK;
 #else
     (void)w_q4; (void)x; (void)out; (void)out_rows; (void)blocks_per_row;
+    return JXVGPU_STATUS_UNSUPPORTED_ISA;
+#endif
+}
+
+
+jxvgpu_status_t jxvgpu_kernel_matmul_q8_0_f32_dotprod(
+    const void* w_q8, const float* x, float* out, size_t out_rows, size_t in_cols,
+    size_t seq_len, size_t out_stride) {
+#if JXVGPU_HAS_DOTPROD_TU
+    if (out_rows == 0 || seq_len == 0) return JXVGPU_STATUS_OK;
+    if (w_q8 == nullptr || x == nullptr || out == nullptr) return JXVGPU_STATUS_INVALID_ARG;
+    if (in_cols % 32 != 0) return JXVGPU_STATUS_INVALID_ARG;
+    const size_t bpr = in_cols / 32;
+    const auto* base = static_cast<const RawBlockQ8_0*>(w_q8);
+    static thread_local std::vector<int8_t> q1;
+    static thread_local std::vector<float> d1;
+    q1.resize(seq_len * in_cols);
+    d1.resize(seq_len * bpr * 2);
+    for (size_t s = 0; s < seq_len; ++s) {
+        quantize_primary(x + s * in_cols, bpr * 2, q1.data() + s * in_cols,
+                         d1.data() + s * bpr * 2, nullptr);
+    }
+    for (size_t r = 0; r < out_rows; ++r) {
+        const RawBlockQ8_0* row = base + r * bpr;
+        size_t s = 0;
+        for (; s + 4 <= seq_len; s += 4) {
+            float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
+                                 vdupq_n_f32(0.0f), vdupq_n_f32(0.0f)};
+            for (size_t b = 0; b < bpr; ++b) {
+                const int8x16_t w_lo = vld1q_s8(row[b].qs);
+                const int8x16_t w_hi = vld1q_s8(row[b].qs + 16);
+                const float dw = f16_to_f32(row[b].d_f16);
+#pragma clang loop unroll(full)
+                for (int tt = 0; tt < 4; ++tt) {
+                    const size_t st = s + static_cast<size_t>(tt);
+                    const int8_t* qt = q1.data() + st * in_cols + b * 32;
+                    const int32x4_t p_lo = vdotq_s32(vdupq_n_s32(0), w_lo, vld1q_s8(qt));
+                    const int32x4_t p_hi = vdotq_s32(vdupq_n_s32(0), w_hi, vld1q_s8(qt + 16));
+                    acc[tt] = vfmaq_f32(acc[tt], vcvtq_f32_s32(p_lo),
+                                       vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2]));
+                    acc[tt] = vfmaq_f32(acc[tt], vcvtq_f32_s32(p_hi),
+                                       vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2 + 1]));
+                }
+            }
+            for (int tt = 0; tt < 4; ++tt) {
+                out[(s + static_cast<size_t>(tt)) * out_stride + r] = vaddvq_f32(acc[tt]);
+            }
+        }
+        for (; s < seq_len; ++s) {
+            jxvgpu_kernel_matvec_q8_0_f32_dotprod(row, x + s * in_cols,
+                                                 &out[s * out_stride + r], 1, bpr);
+        }
+    }
+    return JXVGPU_STATUS_OK;
+#else
+    (void)w_q8; (void)x; (void)out; (void)out_rows; (void)in_cols; (void)seq_len;
+    (void)out_stride;
     return JXVGPU_STATUS_UNSUPPORTED_ISA;
 #endif
 }

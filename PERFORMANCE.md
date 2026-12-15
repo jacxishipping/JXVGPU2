@@ -265,3 +265,5 @@ Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15
 
 The `JXVGPU_DISABLE_DOTPROD=1` environment variable was added for exactly this attribution work (it forces the NEON fallback).
 
+**Q8_0 prefill GEMM.** The multi-token (four-token weight reuse) kernel now covers Q8_0 as well as Q4_0. A/B on the 3B Q8_0 model with a 90-token prompt at 16 threads: prefill is 69.0 tok/s with the GEMM versus 30.8 tok/s for the per-token GEMV fallback (2.24x). It is still far from `llama.cpp`'s ~19,000 tok/s because the weight block is reused across only four tokens before the row's weights are re-read; a fully tiled GEMM (large token blocks, register-blocked rows) is the next step.
+
