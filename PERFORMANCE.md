@@ -269,3 +269,18 @@ The `JXVGPU_DISABLE_DOTPROD=1` environment variable was added for exactly this a
 
 **Q8_0 prefill GEMM.** The multi-token (four-token weight reuse) kernel now covers Q8_0 as well as Q4_0. A/B on the 3B Q8_0 model with a 90-token prompt at 16 threads: prefill is 69.0 tok/s with the GEMM versus 30.8 tok/s for the per-token GEMV fallback (2.24x). It is still far from `llama.cpp`'s ~19,000 tok/s because the weight block is reused across only four tokens before the row's weights are re-read; a fully tiled GEMM (large token blocks, register-blocked rows) is the next step.
 
+## 13. External Matmul Baselines (aarch64, 2026-12-15)
+
+Same host as §8. Square f32 matmul, 512x512x512, best of several iterations.
+
+| Engine | Threads | GFLOP/s |
+| --- | --- | --- |
+| JX-VGPU Scalar Tiled | 1 | 15.30 |
+| JX-VGPU ARM NEON Tiled | 1 | 22.45 |
+| JX-VGPU ARM NEON Tiled | 16 | 226.02 (10x over 1T) |
+| Arm Compute Library `NEGEMM` | 1 (requested) | 80.20 |
+| oneDNN (build without ACL, and with ACL) | 16 | 0.20 (`matmul,ref:any`) |
+
+- **ACL** (built from source here) is the meaningful external baseline: its hand-written f32 GEMM is ~3.6x more efficient per thread than the JX-VGPU NEON kernel, while JX-VGPU wins in aggregate because ACL's thread setting had no effect in this build. The per-thread result quantifies the kernel-quality gap that the aggregate number hides.
+- **oneDNN** never leaves its reference matmul implementation on this host (`DNNL_VERBOSE` reports `matmul,ref:any`) even when linked against ACL, so it provides no baseline.
+

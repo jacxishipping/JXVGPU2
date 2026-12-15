@@ -593,6 +593,35 @@ impl JxVgpuRuntime {
             });
         }
 
+        // 3b. ARM NEON 1T (when NEON is the best tier) - gives a per-core number for
+        // comparisons against single-threaded external libraries.
+        if best_isa == SimdTier::Neon {
+            let disp_neon = SimdDispatcher::new(&self.host, Some(SimdTier::Neon), 1);
+            for _ in 0..warmup {
+                matmul_f32(&disp_neon, None, &a, &b, &mut test_c, d, d, d)?;
+            }
+            let t_neon = Instant::now();
+            for _ in 0..iters {
+                matmul_f32(&disp_neon, None, &a, &b, &mut test_c, d, d, d)?;
+            }
+            let neon_us = (t_neon.elapsed().as_secs_f64() * 1e6 / (iters as f64)).max(0.01);
+            let neon_gflops = (flops / (neon_us * 1e-6)) / 1e9;
+            cases.push(BenchmarkCaseResult {
+                workload: "matmul_f32".to_string(),
+                backend_label: "ARM NEON Tiled (1T)".to_string(),
+                isa: SimdTier::Neon,
+                threads: 1,
+                dimensions: format!("{d}x{d}x{d}"),
+                warmup_iterations: warmup,
+                measured_iterations: iters,
+                mean_latency_us: neon_us,
+                throughput_value: neon_gflops,
+                throughput_unit: "GFLOP/s".to_string(),
+                speedup_vs_scalar_1t: scalar_us / neon_us,
+                max_abs_error_vs_ref: max_abs_diff(&ref_c, &test_c),
+            });
+        }
+
         // 4. Parallel Multithreaded Best SIMD
         let threads = self.host.logical_cores.max(1);
         let exec = ParallelExecutor::new(SchedulerConfig::for_workers(
