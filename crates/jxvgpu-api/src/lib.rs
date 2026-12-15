@@ -258,15 +258,22 @@ impl VirtualCommandQueue {
                 elements,
             } => {
                 ensure_distinct(&out, &[&a, &b])?;
-                self.queue.enqueue("sdk_vec_add_f32", move |_| {
-                    let receipt = with_f32_io(
-                        &[(&a, elements), (&b, elements)],
-                        (&out, elements),
-                        |ins, out_s| kernels.vec_add_f32(ins[0], ins[1], out_s),
-                    )?;
-                    record_dispatch(&last_dispatch, receipt);
-                    Ok(())
-                })?;
+                let reads = [a.id(), b.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_vec_add_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        let receipt = with_f32_io(
+                            &[(&a, elements), (&b, elements)],
+                            (&out, elements),
+                            |ins, out_s| kernels.vec_add_f32(ins[0], ins[1], out_s),
+                        )?;
+                        record_dispatch(&last_dispatch, receipt);
+                        Ok(())
+                    },
+                )?;
             }
             ComputeKernel::VectorMulF32 {
                 a,
@@ -275,30 +282,44 @@ impl VirtualCommandQueue {
                 elements,
             } => {
                 ensure_distinct(&out, &[&a, &b])?;
-                self.queue.enqueue("sdk_vec_mul_f32", move |_| {
-                    let receipt = with_f32_io(
-                        &[(&a, elements), (&b, elements)],
-                        (&out, elements),
-                        |ins, out_s| kernels.vec_mul_f32(ins[0], ins[1], out_s),
-                    )?;
-                    record_dispatch(&last_dispatch, receipt);
-                    Ok(())
-                })?;
+                let reads = [a.id(), b.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_vec_mul_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        let receipt = with_f32_io(
+                            &[(&a, elements), (&b, elements)],
+                            (&out, elements),
+                            |ins, out_s| kernels.vec_mul_f32(ins[0], ins[1], out_s),
+                        )?;
+                        record_dispatch(&last_dispatch, receipt);
+                        Ok(())
+                    },
+                )?;
             }
             ComputeKernel::MatMulF32 { a, b, c, m, k, n } => {
                 ensure_distinct(&c, &[&a, &b])?;
                 let a_elems = checked_elems(m, k)?;
                 let b_elems = checked_elems(k, n)?;
                 let c_elems = checked_elems(m, n)?;
-                self.queue.enqueue("sdk_matmul_f32", move |_| {
-                    let receipt = with_f32_io(
-                        &[(&a, a_elems), (&b, b_elems)],
-                        (&c, c_elems),
-                        |ins, out_s| kernels.matmul_f32(ins[0], ins[1], out_s, m, k, n),
-                    )?;
-                    record_dispatch(&last_dispatch, receipt);
-                    Ok(())
-                })?;
+                let reads = [a.id(), b.id()];
+                let writes = [c.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_matmul_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        let receipt = with_f32_io(
+                            &[(&a, a_elems), (&b, b_elems)],
+                            (&c, c_elems),
+                            |ins, out_s| kernels.matmul_f32(ins[0], ins[1], out_s, m, k, n),
+                        )?;
+                        record_dispatch(&last_dispatch, receipt);
+                        Ok(())
+                    },
+                )?;
             }
             ComputeKernel::ReluF32 {
                 input,
@@ -306,14 +327,21 @@ impl VirtualCommandQueue {
                 elements,
             } => {
                 ensure_distinct(&out, &[&input])?;
-                self.queue.enqueue("sdk_relu_f32", move |_| {
-                    let receipt =
-                        with_f32_io(&[(&input, elements)], (&out, elements), |ins, out_s| {
-                            jxvgpu_kernels::relu_f32(kernels.dispatcher(), ins[0], out_s)
-                        })?;
-                    record_dispatch(&last_dispatch, receipt);
-                    Ok(())
-                })?;
+                let reads = [input.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_relu_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        let receipt =
+                            with_f32_io(&[(&input, elements)], (&out, elements), |ins, out_s| {
+                                jxvgpu_kernels::relu_f32(kernels.dispatcher(), ins[0], out_s)
+                            })?;
+                        record_dispatch(&last_dispatch, receipt);
+                        Ok(())
+                    },
+                )?;
             }
             ComputeKernel::DotF32 {
                 a,
@@ -322,19 +350,26 @@ impl VirtualCommandQueue {
                 elements,
             } => {
                 ensure_distinct(&out, &[&a, &b])?;
-                self.queue.enqueue("sdk_dot_f32", move |_| {
-                    let receipt = with_f32_io(
-                        &[(&a, elements), (&b, elements)],
-                        (&out, 1),
-                        |ins, out_s| {
-                            let (value, receipt) = kernels.dot_f32(ins[0], ins[1])?;
-                            out_s[0] = value;
-                            Ok(receipt)
-                        },
-                    )?;
-                    record_dispatch(&last_dispatch, receipt);
-                    Ok(())
-                })?;
+                let reads = [a.id(), b.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_dot_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        let receipt = with_f32_io(
+                            &[(&a, elements), (&b, elements)],
+                            (&out, 1),
+                            |ins, out_s| {
+                                let (value, receipt) = kernels.dot_f32(ins[0], ins[1])?;
+                                out_s[0] = value;
+                                Ok(receipt)
+                            },
+                        )?;
+                        record_dispatch(&last_dispatch, receipt);
+                        Ok(())
+                    },
+                )?;
             }
             ComputeKernel::SoftmaxF32 {
                 input,
@@ -342,11 +377,18 @@ impl VirtualCommandQueue {
                 elements,
             } => {
                 ensure_distinct(&out, &[&input])?;
-                self.queue.enqueue("sdk_softmax_f32", move |_| {
-                    with_f32_io(&[(&input, elements)], (&out, elements), |ins, out_s| {
-                        kernels.softmax_f32(ins[0], out_s)
-                    })
-                })?;
+                let reads = [input.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_softmax_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        with_f32_io(&[(&input, elements)], (&out, elements), |ins, out_s| {
+                            kernels.softmax_f32(ins[0], out_s)
+                        })
+                    },
+                )?;
             }
             ComputeKernel::GeluF32 {
                 input,
@@ -354,11 +396,18 @@ impl VirtualCommandQueue {
                 elements,
             } => {
                 ensure_distinct(&out, &[&input])?;
-                self.queue.enqueue("sdk_gelu_f32", move |_| {
-                    with_f32_io(&[(&input, elements)], (&out, elements), |ins, out_s| {
-                        kernels.gelu_f32(ins[0], out_s)
-                    })
-                })?;
+                let reads = [input.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_gelu_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        with_f32_io(&[(&input, elements)], (&out, elements), |ins, out_s| {
+                            kernels.gelu_f32(ins[0], out_s)
+                        })
+                    },
+                )?;
             }
             ComputeKernel::LayerNormF32 {
                 input,
@@ -372,16 +421,26 @@ impl VirtualCommandQueue {
                 if let Some(bias) = bias.as_ref() {
                     ensure_distinct(&out, &[bias])?;
                 }
-                self.queue.enqueue("sdk_layer_norm_f32", move |_| {
-                    let mut inputs = vec![(&input, elements), (&weight, elements)];
-                    if let Some(bias) = bias.as_ref() {
-                        inputs.push((bias, elements));
-                    }
-                    with_f32_io(&inputs, (&out, elements), |ins, out_s| {
-                        let bias = ins.get(2).copied();
-                        kernels.layer_norm_f32(ins[0], ins[1], bias, out_s, eps)
-                    })
-                })?;
+                let mut reads = vec![input.id(), weight.id()];
+                if let Some(bias) = bias.as_ref() {
+                    reads.push(bias.id());
+                }
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_layer_norm_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        let mut inputs = vec![(&input, elements), (&weight, elements)];
+                        if let Some(bias) = bias.as_ref() {
+                            inputs.push((bias, elements));
+                        }
+                        with_f32_io(&inputs, (&out, elements), |ins, out_s| {
+                            let bias = ins.get(2).copied();
+                            kernels.layer_norm_f32(ins[0], ins[1], bias, out_s, eps)
+                        })
+                    },
+                )?;
             }
             ComputeKernel::RmsNormF32 {
                 input,
@@ -391,13 +450,20 @@ impl VirtualCommandQueue {
                 eps,
             } => {
                 ensure_distinct(&out, &[&input, &weight])?;
-                self.queue.enqueue("sdk_rms_norm_f32", move |_| {
-                    with_f32_io(
-                        &[(&input, elements), (&weight, elements)],
-                        (&out, elements),
-                        |ins, out_s| kernels.rms_norm_f32(ins[0], ins[1], out_s, eps),
-                    )
-                })?;
+                let reads = [input.id(), weight.id()];
+                let writes = [out.id()];
+                self.queue.enqueue_with_dependencies(
+                    "sdk_rms_norm_f32",
+                    &reads,
+                    &writes,
+                    move |_| {
+                        with_f32_io(
+                            &[(&input, elements), (&weight, elements)],
+                            (&out, elements),
+                            |ins, out_s| kernels.rms_norm_f32(ins[0], ins[1], out_s, eps),
+                        )
+                    },
+                )?;
             }
         }
         Ok(())

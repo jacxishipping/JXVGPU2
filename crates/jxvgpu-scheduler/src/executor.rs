@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use jxvgpu_core::{JxError, JxResult};
 
 use crate::policy::{SchedulerConfig, SchedulingPolicy};
-use crate::task::{CancellationToken, QueuedTask, TaskHandle, TaskId, TaskPriority, TaskReceipt};
+use crate::task::{
+    CancellationToken, QueuedTask, TaskHandle, TaskId, TaskPriority, TaskReceipt, TaskStatus,
+};
 use crate::work_queue::PriorityWorkQueue;
 use crate::work_stealing::WorkStealingRing;
 use crate::worker::{spawn_worker_thread, SharedWorkerContext};
@@ -226,6 +228,7 @@ impl ParallelExecutor {
         CommandQueue {
             executor: Arc::clone(executor),
             in_flight: Mutex::new(Vec::new()),
+            accesses: Mutex::new(Vec::new()),
         }
     }
 
@@ -266,21 +269,112 @@ impl Drop for ParallelExecutor {
 }
 
 /// Ordered command queue recording submitted tasks and synchronizing their completion.
+///
+/// In addition to plain submission, [`CommandQueue::enqueue_with_dependencies`] tracks which
+/// buffers each in-flight command reads and writes, so commands with real data hazards are
+/// ordered automatically while independent commands still run concurrently.
 pub struct CommandQueue {
     executor: Arc<ParallelExecutor>,
     in_flight: Mutex<Vec<TaskHandle>>,
+    accesses: Mutex<Vec<(BufferId, AccessRecord)>>,
+}
+
+/// Opaque host buffer identity used for command-queue hazard tracking.
+pub type BufferId = u64;
+
+struct AccessRecord {
+    handle: TaskHandle,
+    write: bool,
+}
+
+fn access_finished(handle: &TaskHandle) -> bool {
+    matches!(
+        handle.status(),
+        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled | TaskStatus::TimedOut
+    )
 }
 
 impl CommandQueue {
     /// Enqueues a command as an independent task.
     ///
     /// Tasks may execute concurrently or out of submission order, so callers must
-    /// [`CommandQueue::synchronize`] between commands that have data dependencies.
+    /// [`CommandQueue::synchronize`] between commands that have data dependencies - or use
+    /// [`CommandQueue::enqueue_with_dependencies`], which orders them automatically.
     pub fn enqueue<F>(&self, name: impl Into<String>, job: F) -> JxResult<TaskHandle>
     where
         F: FnOnce(&CancellationToken) -> JxResult<()> + Send + 'static,
     {
         self.enqueue_with_priority(name, TaskPriority::Normal, None, job)
+    }
+
+    /// Enqueues a command after every in-flight command that conflicts with it.
+    ///
+    /// A conflict is any prior command writing a buffer this command reads or writes, or reading
+    /// a buffer this command writes. Independent commands (disjoint buffers) are never delayed.
+    pub fn enqueue_with_dependencies<F>(
+        &self,
+        name: impl Into<String>,
+        reads: &[BufferId],
+        writes: &[BufferId],
+        job: F,
+    ) -> JxResult<TaskHandle>
+    where
+        F: FnOnce(&CancellationToken) -> JxResult<()> + Send + 'static,
+    {
+        let name = name.into();
+        loop {
+            let mut accesses = self
+                .accesses
+                .lock()
+                .map_err(|_| JxError::Device("command queue hazard lock poisoned".into()))?;
+            accesses.retain(|(_, rec)| !access_finished(&rec.handle));
+
+            let conflicts: Vec<TaskHandle> = accesses
+                .iter()
+                .filter(|(id, rec)| {
+                    let involved = reads.contains(id) || writes.contains(id);
+                    involved && (rec.write || writes.contains(id))
+                })
+                .map(|(_, rec)| rec.handle.clone())
+                .collect();
+
+            if conflicts.is_empty() {
+                // Submit and register while holding the lock so two concurrent enqueues cannot
+                // both observe a clean queue and then register conflicting commands.
+                let handle = self
+                    .executor
+                    .submit(name, TaskPriority::Normal, None, job)?;
+                for id in reads {
+                    accesses.push((
+                        *id,
+                        AccessRecord {
+                            handle: handle.clone(),
+                            write: false,
+                        },
+                    ));
+                }
+                for id in writes {
+                    accesses.push((
+                        *id,
+                        AccessRecord {
+                            handle: handle.clone(),
+                            write: true,
+                        },
+                    ));
+                }
+                drop(accesses);
+                if let Ok(mut guard) = self.in_flight.lock() {
+                    guard.push(handle.clone());
+                }
+                return Ok(handle);
+            }
+
+            // Wait without holding the lock so independent submissions proceed.
+            drop(accesses);
+            for h in conflicts {
+                let _ = h.wait();
+            }
+        }
     }
 
     pub fn enqueue_with_priority<F>(
@@ -323,6 +417,63 @@ impl CommandQueue {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn dependent_commands_are_ordered_but_independent_ones_run_concurrently() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+
+        let cfg = SchedulerConfig::for_workers(4, SchedulingPolicy::Balanced);
+        let exec = Arc::new(ParallelExecutor::new(cfg));
+        let queue = exec.create_command_queue(&exec);
+
+        // Writer on buffer 1 sleeps, then publishes; the reader on buffer 1 must observe it.
+        let wrote = Arc::new(AtomicBool::new(false));
+        let w = Arc::clone(&wrote);
+        queue
+            .enqueue_with_dependencies("producer", &[], &[1], move |_| {
+                std::thread::sleep(Duration::from_millis(20));
+                w.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .expect("producer");
+
+        let observed = Arc::new(AtomicBool::new(false));
+        let o = Arc::clone(&observed);
+        queue
+            .enqueue_with_dependencies("consumer", &[1], &[], move |_| {
+                o.store(wrote.load(Ordering::SeqCst), Ordering::SeqCst);
+                Ok(())
+            })
+            .expect("consumer");
+        assert!(
+            observed.load(Ordering::SeqCst),
+            "reader must run only after the writer completed"
+        );
+
+        // A blocked writer on buffer 2 must not delay an independent command on buffer 3.
+        let release = Arc::new(AtomicBool::new(false));
+        let rel = Arc::clone(&release);
+        let blocker = queue
+            .enqueue_with_dependencies("blocker", &[], &[2], move |_| {
+                while !rel.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                Ok(())
+            })
+            .expect("blocker");
+        let (tx, rx) = mpsc::channel();
+        queue
+            .enqueue_with_dependencies("independent", &[], &[3], move |_| {
+                tx.send(()).expect("send");
+                Ok(())
+            })
+            .expect("independent");
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("independent command must run while buffer 2 is busy");
+        release.store(true, Ordering::SeqCst);
+        blocker.wait().expect("blocker done");
+    }
 
     #[test]
     fn parallel_for_and_command_queue_synchronize() {
