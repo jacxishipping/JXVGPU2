@@ -353,6 +353,7 @@ dependencies = [
  "jxvgpu-dist-worker",
  "jxvgpu-monitor",
  "jxvgpu-runtime",
+ "serde",
  "serde_json",
 ]
 

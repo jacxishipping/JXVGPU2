@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use jxvgpu_core::{detect_cpu_capabilities, RuntimeConfig};
+use jxvgpu_core::{detect_cpu_capabilities, RuntimeConfig, SimdTier};
 use jxvgpu_dist_coordinator::{ClusterCoordinator, CoordinatorConfig};
 use jxvgpu_dist_transport::{
     build_mtls_client_config, build_mtls_server_config, ClusterPki, WorkerIdentityKey,
@@ -11,7 +11,8 @@ use jxvgpu_dist_transport::{
 use jxvgpu_dist_worker::{spawn_worker_node, WorkerNodeConfig};
 use jxvgpu_monitor::TelemetryCollector;
 use jxvgpu_runtime::{
-    BenchmarkReport, CheckStatus, GenerationConfig, JxVgpuRuntime, RUNTIME_VERSION,
+    BenchmarkCaseResult, BenchmarkReport, CheckStatus, GenerationConfig, JxVgpuRuntime,
+    RUNTIME_VERSION,
 };
 
 #[derive(Parser)]
@@ -52,6 +53,12 @@ enum Commands {
     Benchmark {
         #[command(subcommand)]
         target: Option<BenchmarkCommands>,
+        /// Write the JSON report to this file (host metadata included)
+        #[arg(long)]
+        save: Option<std::path::PathBuf>,
+        /// Compare against a previously saved JSON report
+        #[arg(long)]
+        compare: Option<std::path::PathBuf>,
     },
     /// Run real pretrained GGUF LLM inference on CPU using mmap weights, SIMD kernels, and KV cache
     Infer {
@@ -323,6 +330,155 @@ fn emit_benchmark(json: bool, report: &BenchmarkReport) -> Result<(), String> {
         print_benchmark_report(report);
     }
     Ok(())
+}
+
+/// One row of a saved-vs-current benchmark comparison.
+#[derive(serde::Serialize)]
+struct BenchmarkDelta {
+    workload: String,
+    backend_label: String,
+    dimensions: String,
+    baseline_mean_us: f64,
+    current_mean_us: f64,
+    latency_change_pct: f64,
+    baseline_throughput: f64,
+    current_throughput: f64,
+    throughput_change_pct: f64,
+    baseline_speedup: f64,
+    current_speedup: f64,
+}
+
+fn benchmark_deltas(
+    baseline: &BenchmarkReport,
+    current: &BenchmarkReport,
+) -> (Vec<BenchmarkDelta>, Vec<String>) {
+    let mut missing = Vec::new();
+    let mut rows = Vec::new();
+    for b in &baseline.cases {
+        let found = current.cases.iter().find(|c| {
+            c.workload == b.workload
+                && c.backend_label == b.backend_label
+                && c.dimensions == b.dimensions
+        });
+        match found {
+            Some(c) => rows.push(BenchmarkDelta {
+                workload: b.workload.clone(),
+                backend_label: b.backend_label.clone(),
+                dimensions: b.dimensions.clone(),
+                baseline_mean_us: b.mean_latency_us,
+                current_mean_us: c.mean_latency_us,
+                latency_change_pct: pct_change(b.mean_latency_us, c.mean_latency_us),
+                baseline_throughput: b.throughput_value,
+                current_throughput: c.throughput_value,
+                throughput_change_pct: pct_change(b.throughput_value, c.throughput_value),
+                baseline_speedup: b.speedup_vs_scalar_1t,
+                current_speedup: c.speedup_vs_scalar_1t,
+            }),
+            None => missing.push(format!(
+                "{} | {} | {}",
+                b.workload, b.backend_label, b.dimensions
+            )),
+        }
+    }
+    (rows, missing)
+}
+
+fn pct_change(baseline: f64, current: f64) -> f64 {
+    if baseline == 0.0 {
+        0.0
+    } else {
+        (current - baseline) / baseline * 100.0
+    }
+}
+
+fn load_benchmark_report(path: &std::path::Path) -> Result<BenchmarkReport, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read baseline '{}': {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| {
+        format!(
+            "baseline '{}' is not a benchmark JSON report: {e}",
+            path.display()
+        )
+    })
+}
+
+fn print_benchmark_comparison(baseline: &BenchmarkReport, current: &BenchmarkReport) {
+    println!(
+        "Benchmark comparison: baseline {} ({}, {}) -> current {} ({}, {})",
+        baseline.runtime_version,
+        baseline.cpu_model,
+        baseline.architecture,
+        current.runtime_version,
+        current.cpu_model,
+        current.architecture
+    );
+    if baseline.architecture != current.architecture || baseline.cpu_model != current.cpu_model {
+        println!(
+            "WARNING: host differs from baseline ({} / {} vs {} / {}) - deltas mix host and code changes",
+            baseline.cpu_model,
+            baseline.architecture,
+            current.cpu_model,
+            current.architecture
+        );
+    }
+    let (rows, missing) = benchmark_deltas(baseline, current);
+    println!(
+        "{:<18} {:<30} {:<18} {:>12} {:>12} {:>10} {:>10}",
+        "WORKLOAD", "BACKEND", "DIMS", "BASE (us)", "NOW (us)", "LAT DELTA", "THR DELTA"
+    );
+    for d in &rows {
+        println!(
+            "{:<18} {:<30} {:<18} {:>12.1} {:>12.1} {:>9.1}% {:>9.1}%",
+            d.workload,
+            d.backend_label,
+            d.dimensions,
+            d.baseline_mean_us,
+            d.current_mean_us,
+            d.latency_change_pct,
+            d.throughput_change_pct
+        );
+    }
+    if !missing.is_empty() {
+        println!("Not present in current run: {}", missing.join(", "));
+    }
+}
+
+/// Emits, saves and/or compares a benchmark report. `--compare` wins over plain emission so the
+/// comparison is the visible output; `--save` always writes the full current report.
+fn finish_benchmark(
+    json: bool,
+    report: &BenchmarkReport,
+    save: Option<&std::path::Path>,
+    compare: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if let Some(path) = save {
+        let text = serde_json::to_string_pretty(report).map_err(|e| e.to_string())?;
+        std::fs::write(path, text)
+            .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+        eprintln!("Saved benchmark report to {}", path.display());
+    }
+    match compare {
+        Some(path) => {
+            let baseline = load_benchmark_report(path)?;
+            if json {
+                let (rows, missing) = benchmark_deltas(&baseline, report);
+                let out = serde_json::json!({
+                    "baseline": baseline,
+                    "current": report,
+                    "deltas": rows,
+                    "missing_from_current": missing,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+                );
+            } else {
+                print_benchmark_comparison(&baseline, report);
+            }
+            Ok(())
+        }
+        None => emit_benchmark(json, report),
+    }
 }
 fn apply_config_set(
     cfg_path: &std::path::Path,
@@ -637,59 +793,35 @@ fn run(cli: Cli) -> Result<bool, String> {
                 Ok(true)
             }
         },
-        Commands::Benchmark { target } => match target {
+        Commands::Benchmark {
+            target,
+            save,
+            compare,
+        } => match target {
             Some(BenchmarkCommands::Vector { elements }) => {
                 let report = runtime
                     .benchmark_vector(elements)
                     .map_err(|e| e.to_string())?;
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-                    );
-                } else {
-                    print_benchmark_report(&report);
-                }
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Norm { elements }) => {
                 let report = runtime
                     .benchmark_normalization(elements)
                     .map_err(|e| e.to_string())?;
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-                    );
-                } else {
-                    print_benchmark_report(&report);
-                }
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Matmul { dim }) => {
                 let report = runtime.benchmark_matmul(dim).map_err(|e| e.to_string())?;
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-                    );
-                } else {
-                    print_benchmark_report(&report);
-                }
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Tensor { batch, seq, hidden }) => {
                 let report = runtime
                     .benchmark_tensor(batch, seq, hidden)
                     .map_err(|e| e.to_string())?;
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-                    );
-                } else {
-                    print_benchmark_report(&report);
-                }
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Ai {
@@ -701,33 +833,26 @@ fn run(cli: Cli) -> Result<bool, String> {
                 let report = runtime
                     .benchmark_ai(layers, hidden, prompt_len, gen_tokens)
                     .map_err(|e| e.to_string())?;
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-                    );
-                } else {
-                    print_benchmark_report(&report);
-                }
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Memory { bytes }) => {
                 let report = runtime.benchmark_memory(bytes).map_err(|e| e.to_string())?;
-                emit_benchmark(cli.json, &report)?;
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Alloc { bytes, iters }) => {
                 let report = runtime
                     .benchmark_allocation(bytes, iters)
                     .map_err(|e| e.to_string())?;
-                emit_benchmark(cli.json, &report)?;
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             Some(BenchmarkCommands::Scheduler { tasks }) => {
                 let report = runtime
                     .benchmark_scheduler(tasks)
                     .map_err(|e| e.to_string())?;
-                emit_benchmark(cli.json, &report)?;
+                finish_benchmark(cli.json, &report, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
             None => {
@@ -760,14 +885,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 vec_rep.cases.extend(mem_rep.cases);
                 vec_rep.cases.extend(alloc_rep.cases);
                 vec_rep.cases.extend(sched_rep.cases);
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&vec_rep).map_err(|e| e.to_string())?
-                    );
-                } else {
-                    print_benchmark_report(&vec_rep);
-                }
+                finish_benchmark(cli.json, &vec_rep, save.as_deref(), compare.as_deref())?;
                 Ok(true)
             }
         },
@@ -1258,6 +1376,67 @@ mod tests {
     }
 
     #[test]
+    fn benchmark_compare_computes_deltas_and_round_trips() {
+        fn case(workload: &str, mean: f64, thr: f64) -> BenchmarkCaseResult {
+            BenchmarkCaseResult {
+                workload: workload.into(),
+                backend_label: "Scalar (1T Reference)".into(),
+                isa: SimdTier::Scalar,
+                threads: 1,
+                dimensions: "N=16".into(),
+                warmup_iterations: 1,
+                measured_iterations: 1,
+                mean_latency_us: mean,
+                throughput_value: thr,
+                throughput_unit: "GB/s".into(),
+                speedup_vs_scalar_1t: 1.0,
+                max_abs_error_vs_ref: 0.0,
+            }
+        }
+        fn report(mean: f64, thr: f64, cases: Vec<BenchmarkCaseResult>) -> BenchmarkReport {
+            BenchmarkReport {
+                runtime_version: "0.1.0".into(),
+                cpu_model: "test-cpu".into(),
+                architecture: "aarch64".into(),
+                physical_cores: 1,
+                logical_cores: 1,
+                detected_simd: vec!["NEON".into()],
+                cases: {
+                    let mut c = cases;
+                    if c.is_empty() {
+                        c.push(case("vector_add_f32", mean, thr));
+                    }
+                    c
+                },
+            }
+        }
+
+        // Round-trip through the same JSON path `--save` / `--compare` use.
+        let path = std::env::temp_dir().join(format!("jxvgpu-bench-{}.json", std::process::id()));
+        let baseline = report(100.0, 10.0, vec![]);
+        finish_benchmark(false, &baseline, Some(&path), None).expect("save report");
+        let loaded = load_benchmark_report(&path).expect("reload report");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.cases.len(), 1);
+
+        let current = report(50.0, 20.0, vec![]);
+        let (rows, missing) = benchmark_deltas(&loaded, &current);
+        assert_eq!(rows.len(), 1);
+        assert!(missing.is_empty());
+        assert_eq!(rows[0].latency_change_pct, -50.0);
+        assert_eq!(rows[0].throughput_change_pct, 100.0);
+
+        // A baseline case absent from the current run is reported, not silently dropped.
+        let empty = BenchmarkReport {
+            cases: vec![],
+            ..current
+        };
+        let (rows, missing) = benchmark_deltas(&loaded, &empty);
+        assert!(rows.is_empty());
+        assert_eq!(missing.len(), 1);
+    }
+
+    #[test]
     fn config_set_round_trips_and_rejects_invalid_input() {
         let path = temp_config_path("roundtrip");
         apply_config_set(&path, "max_total_threads", "1", false).expect("valid set");
@@ -1279,6 +1458,7 @@ mod tests {
         match cli.command {
             Commands::Benchmark {
                 target: Some(BenchmarkCommands::Memory { bytes }),
+                ..
             } => assert_eq!(bytes, 4096),
             _ => panic!("expected benchmark memory"),
         }
@@ -1288,6 +1468,7 @@ mod tests {
         match cli.command {
             Commands::Benchmark {
                 target: Some(BenchmarkCommands::Alloc { bytes, iters }),
+                ..
             } => {
                 assert_eq!(bytes, 1_048_576);
                 assert_eq!(iters, 7);
@@ -1300,7 +1481,8 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Benchmark {
-                target: Some(BenchmarkCommands::Scheduler { tasks: 64 })
+                target: Some(BenchmarkCommands::Scheduler { tasks: 64 }),
+                ..
             }
         ));
     }

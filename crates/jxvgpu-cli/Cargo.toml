@@ -20,4 +20,5 @@ jxvgpu-dist-transport.workspace = true
 jxvgpu-dist-worker.workspace = true
 jxvgpu-monitor.workspace = true
 jxvgpu-runtime.workspace = true
+serde.workspace = true
 serde_json.workspace = true
