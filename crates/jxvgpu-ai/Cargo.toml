@@ -1,0 +1,19 @@
+[package]
+name = "jxvgpu-ai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "CPU-based LLM inference backend with GGUF support, quantized matmul, RoPE, GQA, KV cache, and continuous batching for JX-VGPU."
+
+[features]
+default = ["jxai-adapter"]
+jxai-adapter = []
+
+[dependencies]
+jxvgpu-core.workspace = true
+jxvgpu-kernels.workspace = true
+jxvgpu-memory.workspace = true
+jxvgpu-scheduler.workspace = true
+jxvgpu-tensor.workspace = true
+serde.workspace = true

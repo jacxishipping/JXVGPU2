@@ -1,0 +1,13 @@
+[package]
+name = "jxvgpu-monitor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Real-time CPU, memory, scheduler, and kernel telemetry subsystem for JX-VGPU."
+
+[dependencies]
+jxvgpu-core.workspace = true
+jxvgpu-memory.workspace = true
+jxvgpu-scheduler.workspace = true
+serde.workspace = true

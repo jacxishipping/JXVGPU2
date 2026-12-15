@@ -1,0 +1,16 @@
+[package]
+name = "jxvgpu-tensor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "N-dimensional tensor computation engine with views, broadcasting, multi-dtype storage, and SIMD execution for JX-VGPU."
+
+[dependencies]
+jxvgpu-core.workspace = true
+jxvgpu-kernels.workspace = true
+jxvgpu-memory.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+jxvgpu-scheduler.workspace = true

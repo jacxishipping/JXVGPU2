@@ -1,0 +1,23 @@
+[package]
+name = "jxvgpu-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command-line interface for JX-VGPU native CPU virtual compute runtime."
+
+[[bin]]
+name = "jxvgpu"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+jxvgpu-core.workspace = true
+jxvgpu-device.workspace = true
+jxvgpu-dist-coordinator.workspace = true
+jxvgpu-dist-protocol.workspace = true
+jxvgpu-dist-transport.workspace = true
+jxvgpu-dist-worker.workspace = true
+jxvgpu-monitor.workspace = true
+jxvgpu-runtime.workspace = true
+serde_json.workspace = true

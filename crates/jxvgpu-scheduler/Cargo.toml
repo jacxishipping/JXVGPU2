@@ -1,0 +1,15 @@
+[package]
+name = "jxvgpu-scheduler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Work-stealing parallel execution engine, priority command queues, affinity, and backpressure for JX-VGPU."
+
+[dependencies]
+crossbeam-deque.workspace = true
+jxvgpu-core.workspace = true
+serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

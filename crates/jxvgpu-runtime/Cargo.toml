@@ -1,0 +1,18 @@
+[package]
+name = "jxvgpu-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Top-level runtime initialization, device orchestration, benchmarks, and system diagnostics for JX-VGPU."
+
+[dependencies]
+jxvgpu-ai.workspace = true
+jxvgpu-core.workspace = true
+jxvgpu-device.workspace = true
+jxvgpu-kernels.workspace = true
+jxvgpu-memory.workspace = true
+jxvgpu-monitor.workspace = true
+jxvgpu-scheduler.workspace = true
+jxvgpu-tensor.workspace = true
+serde.workspace = true

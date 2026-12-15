@@ -1,0 +1,21 @@
+[package]
+name = "jxvgpu-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Versioned public Rust SDK and stable C ABI (cdylib/rlib) for external JX-VGPU integrations."
+
+[lib]
+name = "jxvgpu_api"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+jxvgpu-core.workspace = true
+jxvgpu-device.workspace = true
+jxvgpu-kernels.workspace = true
+jxvgpu-memory.workspace = true
+jxvgpu-runtime.workspace = true
+jxvgpu-scheduler.workspace = true
+jxvgpu-tensor.workspace = true
+serde_json.workspace = true

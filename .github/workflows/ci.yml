@@ -1,0 +1,148 @@
+name: JX-VGPU CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Build & Test (Linux / Run Cloud)
+    runs-on: runcloud-standard-4
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rustfmt formatting check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy strict lint check
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace unit, integration, stress & doc tests
+        run: cargo test --workspace
+
+      - name: Build release CLI and C ABI shared library
+        run: cargo build --release -p jxvgpu-cli -p jxvgpu-api
+
+      - name: Ensure CMake and Python3 are installed
+        run: |
+          if ! command -v cmake >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends cmake python3
+          fi
+
+      - name: Verify C++20 standalone CMake library and tests (Linux)
+        run: |
+          cmake -S . -B build-cpp -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-cpp
+          ctest --test-dir build-cpp --output-on-failure
+
+      - name: Run C++20 ASan + UBSan sanitizer tests (Linux)
+        run: |
+          cmake -S . -B build-cpp-san -DCMAKE_BUILD_TYPE=Debug -DJXVGPU_ENABLE_SANITIZERS=ON
+          cmake --build build-cpp-san
+          ctest --test-dir build-cpp-san --output-on-failure
+
+      - name: Verify C++20 RAII SDK against the C ABI shared library (Linux)
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -I bindings/c -I bindings/cpp \
+            bindings/cpp/test_cpp_sdk.cpp -L target/release -ljxvgpu_api \
+            -Wl,-rpath,"$PWD/target/release" -o build-test-cpp-sdk
+          ./build-test-cpp-sdk
+
+      - name: Run Python 3 SDK end-to-end verification
+        run: python3 bindings/python/test_jxvgpu.py
+
+      - name: Build and install the Python wheel
+        run: |
+          python3 -m pip install --user --upgrade build
+          python3 -m build bindings/python --outdir build-python
+          python3 -m pip install --user --force-reinstall build-python/*.whl
+
+      - name: Run live CLI diagnostics and distributed mTLS self-test (Linux)
+        run: |
+          ./target/release/jxvgpu --version
+          ./target/release/jxvgpu doctor
+          ./target/release/jxvgpu device list
+          ./target/release/jxvgpu memory status
+          ./target/release/jxvgpu kernel list
+          ./target/release/jxvgpu server start --bind 127.0.0.1:0 --local-workers 2 --self-test-dim 64
+
+  windows:
+    name: Build & Test (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rustfmt formatting check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy strict lint check
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace unit, integration, stress & doc tests
+        run: cargo test --workspace
+
+      - name: Build release CLI and C ABI shared library
+        run: cargo build --release -p jxvgpu-cli -p jxvgpu-api
+
+      - name: Verify C++20 standalone CMake library and tests (Windows)
+        run: |
+          cmake -S . -B build-cpp -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-cpp --config Release
+          ctest --test-dir build-cpp -C Release --output-on-failure
+
+      - name: Verify C++20 RAII SDK against the C ABI shared library (Windows)
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\target\release;$env:PATH"
+          cl /nologo /std:c++20 /EHsc /W4 /I bindings\c /I bindings\cpp bindings\cpp\test_cpp_sdk.cpp /link /LIBPATH:target\release jxvgpu_api.dll.lib
+          .\test_cpp_sdk.exe
+
+      - name: Run Python 3 SDK end-to-end verification
+        run: python bindings/python/test_jxvgpu.py
+
+      - name: Build and install the Python wheel
+        run: |
+          python -m pip install --upgrade build
+          python -m build bindings/python --outdir build-python
+          python -m pip install --force-reinstall build-python/*.whl
+
+      - name: Run live CLI diagnostics and distributed mTLS self-test (Windows)
+        shell: pwsh
+        run: |
+          .\target\release\jxvgpu.exe --version
+          .\target\release\jxvgpu.exe doctor
+          .\target\release\jxvgpu.exe device list
+          .\target\release\jxvgpu.exe memory status
+          .\target\release\jxvgpu.exe kernel list
+          .\target\release\jxvgpu.exe server start --bind 127.0.0.1:0 --local-workers 2 --self-test-dim 64
+
+  audit:
+    name: Dependency Audit (RustSec)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,111 @@
+name: JX-VGPU Release Packaging
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  package-linux:
+    name: Package Release (Linux / Run Cloud)
+    runs-on: runcloud-standard-4
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify release tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'\"' -f2)"
+          test "v${VERSION}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} does not match Cargo.toml v${VERSION}"; exit 1; }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Package Linux Release Bundle & SHA-256 Checksums
+        run: bash scripts/package-release.sh
+
+      - name: Attest Build Provenance (Sigstore)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "build-release/*.tar.gz"
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jxvgpu-release-linux
+          path: build-release/
+
+  package-windows:
+    name: Package Release (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify release tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $Version = (Select-String -Path "Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$Version" -ne "$env:GITHUB_REF_NAME") {
+            Write-Error "tag $env:GITHUB_REF_NAME does not match Cargo.toml v$Version"
+          }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Package Windows Release Bundle & SHA-256 Checksums
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1
+
+      - name: Attest Build Provenance (Sigstore)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "build-release/*.zip"
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jxvgpu-release-windows
+          path: build-release/
+
+  publish-github-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package-linux, package-windows]
+    runs-on: runcloud-standard-4
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Linux Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: jxvgpu-release-linux
+          path: dist/linux
+
+      - name: Download Windows Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: jxvgpu-release-windows
+          path: dist/windows
+
+      - name: Merge SHA-256 Checksums and Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist/release
+          cp dist/linux/*.tar.gz dist/release/
+          cp dist/windows/*.zip dist/release/
+          cat dist/linux/SHA256SUMS.txt dist/windows/SHA256SUMS.txt > dist/release/SHA256SUMS.txt
+          gh release create "${GITHUB_REF_NAME}" dist/release/* \
+            --title "JX-VGPU ${GITHUB_REF_NAME}" \
+            --notes "Portable Windows (x86_64) and Linux (x86_64) release bundles with C11/C++20/Python SDKs, SBOM, SHA-256 checksums, and Sigstore build provenance attestations. See CHANGELOG.md for full details." \
+            --verify-tag

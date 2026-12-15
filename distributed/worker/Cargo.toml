@@ -1,0 +1,15 @@
+[package]
+name = "jxvgpu-dist-worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Sandboxed remote CPU compute worker node executing allowlisted JX-VGPU kernels over mTLS."
+
+[dependencies]
+jxvgpu-core.workspace = true
+jxvgpu-dist-protocol.workspace = true
+jxvgpu-dist-transport.workspace = true
+jxvgpu-kernels.workspace = true
+jxvgpu-scheduler.workspace = true
+rustls.workspace = true

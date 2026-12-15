@@ -1,0 +1,44 @@
+# Phase 8: GPU Compatibility & Interoperability Research Strategy
+
+## 1. Strict Domain Separation
+
+JX-VGPU maintains an unambiguous architectural boundary between four separate engineering domains:
+
+| Domain | Scope | Status in JX-VGPU |
+| --- | --- | --- |
+| **A. Native CPU Compute Backend** | Executes parallel numerical, tensor, and AI workloads on host CPU cores + System RAM via the JX-VGPU runtime. | **Implemented & Verified (Phases 1–7)** |
+| **B. GPU API Compatibility Layer** | Translating third-party GPU compute APIs (OpenCL, SPIR-V compute, selected CUDA runtime subset) onto JX-VGPU queues and kernels. | **Research Only (Phase 8)** — NEVER advertised as supported until passing conformance suites |
+| **C. Software Graphics Renderer** | Rasterizing Direct3D/OpenGL/Vulkan graphics pipelines on CPU (e.g., Mesa `llvmpipe`). | **Out of Scope** for JX-VGPU compute runtime |
+| **D. Physical GPU Passthrough / Heterogeneous Backend** | Dispatching workloads to physical NVIDIA/AMD/Intel GPUs alongside CPU workers. | **Planned Future Backend** via `DeviceKind::PhysicalGpu` |
+
+> **Core Invariant:** JX-VGPU never disguises a CPU virtual compute device as a physical NVIDIA/AMD GPU and never compromises core runtime stability for superficial API compatibility.
+
+---
+
+## 2. Candidate Compatibility Layers Evaluated
+
+### 2.1 OpenCL CPU Interoperability (Reference: PoCL)
+- **Mechanism:** Implement an OpenCL Installable Client Driver (ICD) exposing `CL_DEVICE_TYPE_CPU` backed by `jxvgpu-device`, `jxvgpu-memory`, and `jxvgpu-scheduler`.
+- **Kernel Compilation:** Requires LLVM/Clang OpenCL C frontend (`libclang` / SPIR-V backend) to JIT-compile user OpenCL kernels into native x86_64/aarch64 machine code with work-item vectorization (similar to PoCL's whole-function vectorization).
+- **Assessment:** **Highest feasibility** among third-party compute standards because OpenCL explicitly recognizes CPU devices (`CL_DEVICE_TYPE_CPU`) and host-backed memory semantics without misrepresenting VRAM.
+
+### 2.2 SPIR-V Compute Shader Translation
+- **Mechanism:** Parse binary SPIR-V compute modules (e.g., via `rspirv` / `naga`) and lower structured control flow + storage buffer bindings to LLVM IR or C++20 SIMD kernels executed over `jxvgpu-scheduler`.
+- **Assessment:** Clean portable intermediate representation for Vulkan Compute / WebGPU compute shaders, avoiding vendor lock-in while keeping compilation isolated from the runtime core.
+
+### 2.3 Selected CUDA Compatibility Research
+- **Mechanism:** API interception (`libcudart` / `libcuda` shim) mapping a strict, documented subset of `cudaMalloc`, `cudaMemcpy`, `cublasSgemm`, and PTX-to-LLVM translation onto JX-VGPU.
+- **Risks:** High maintenance burden, complex warp-synchronous semantics (`__shfl_sync`, shared memory bank assumptions), and misleading expectations if applications assume physical GPU throughput or VRAM.
+- **Assessment:** **Defer until after OpenCL/SPIR-V**; if ever explored, restrict to explicit opt-in feature flags with clear non-NVIDIA capability reporting.
+
+### 2.4 Software Graphics Rendering (Reference: Mesa `llvmpipe`)
+- **Assessment:** Graphics rasterization (shaders, framebuffers, swapchains, windowing) is fundamentally distinct from numerical/AI compute. Applications needing software 3D graphics should use Mesa `llvmpipe` or WARP directly rather than overloading JX-VGPU.
+
+---
+
+## 3. Recommended Execution Priority
+
+1. **Primary:** Mature and stabilize the native versioned **JX-VGPU SDK** (Rust, C11 ABI, C++20 RAII, Python) — already delivered in Phase 6.
+2. **Secondary (Future Feature Crate `jxvgpu-compat-opencl`):** Optional OpenCL ICD adapter reporting `CL_DEVICE_TYPE_CPU`.
+3. **Tertiary (Future Feature Crate `jxvgpu-compat-spirv`):** SPIR-V compute kernel translator targeting LLVM JIT.
+4. **Heterogeneous Expansion:** Add optional physical GPU execution backends (`DeviceKind::PhysicalGpu`) so JX-VGPU can schedule across both CPU virtual devices and physical GPUs under one unified runtime API.

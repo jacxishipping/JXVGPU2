@@ -1,0 +1,13 @@
+[package]
+name = "jxvgpu-kernels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "SIMD acceleration engine and parallel CPU compute kernels for JX-VGPU."
+
+[dependencies]
+jxvgpu-core.workspace = true
+jxvgpu-memory.workspace = true
+jxvgpu-scheduler.workspace = true
+serde.workspace = true

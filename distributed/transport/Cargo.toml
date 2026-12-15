@@ -1,0 +1,16 @@
+[package]
+name = "jxvgpu-dist-transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Mutual TLS (mTLS) transport, Ed25519 signed worker identities, and framed wire I/O for JX-VGPU."
+
+[dependencies]
+ed25519-dalek.workspace = true
+jxvgpu-core.workspace = true
+jxvgpu-dist-protocol.workspace = true
+pem = "3"
+rand_core.workspace = true
+rcgen.workspace = true
+rustls.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "jxvgpu-memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Virtual GPU memory engine backed by aligned host System RAM, slab pools, quotas, and tracking."
+
+[dependencies]
+jxvgpu-core.workspace = true
+serde.workspace = true
