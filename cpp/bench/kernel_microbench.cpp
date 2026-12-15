@@ -128,8 +128,8 @@ int main(int argc, char** argv) {
     const double weight_bytes = static_cast<double>(weights.size());
     std::printf("shape: %zu x %zu (%.1f MiB weights)\n", rows, in_cols,
                 weight_bytes / (1024.0 * 1024.0));
-    std::printf("%7s %12s %12s %12s %12s %12s\n", "threads", "kernel ms", "GFLOP/s",
-                "kernel GB/s", "stream GB/s", "interleaved");
+    std::printf("%7s %12s %12s %12s %12s %12s %12s\n", "threads", "kernel ms", "GFLOP/s",
+                "kernel GB/s", "stream GB/s", "interleaved", "single-row");
 
     for (size_t th = 1; th <= max_threads; th *= 2) {
         const double kt = best_of(5, [&] {
@@ -172,9 +172,20 @@ int main(int argc, char** argv) {
             }
             for (auto& w : workers) w.join();
         });
-        std::printf("%7zu %12.3f %12.2f %12.2f %12.2f %12.2f\n", th, kt * 1e3,
+        // Same kernel invoked one row at a time: isolates the value of four-row blocking
+        // (fewer weight streams per worker, but no x reuse and no ILP across rows).
+        const double st1 = best_of(5, [&] {
+            run_threads(th, rows, [&](size_t s, size_t e) {
+                for (size_t r = s; r < e; ++r) {
+                    jxvgpu_kernel_matvec_q4_0_f32_dotprod(
+                        weights.data() + r * blocks * sizeof(BlockQ4_0), x.data(),
+                        out.data() + r, 1, blocks);
+                }
+            });
+        });
+        std::printf("%7zu %12.3f %12.2f %12.2f %12.2f %12.2f %12.2f\n", th, kt * 1e3,
                     2.0 * macs / kt / 1e9, weight_bytes / kt / 1e9, weight_bytes / st / 1e9,
-                    weight_bytes / it / 1e9);
+                    weight_bytes / it / 1e9, weight_bytes / st1 / 1e9);
         if (sink == 12345.0f) std::printf(" ");
     }
     return 0;
