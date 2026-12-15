@@ -62,7 +62,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ## 3. Open Item Definitions
 
 ### RW-01 - ARM NEON runtime validation
-**Priority:** P0 **Status:** PARTIAL (QEMU-emulated aarch64 validation complete; native aarch64 hardware pending) **Audit:** JXV-H04 (residual)
+**Priority:** P0 **Status:** PARTIAL - validated natively on aarch64 Linux (workspace tests, standalone C++ ABI test, C++/Python SDKs and CLI all pass without QEMU), in addition to the earlier QEMU record; a physical ARM board and NEON performance numbers are still outstanding. **Audit:** JXV-H04 (residual)
 
 **Goal.** Prove that the ARM NEON kernels execute correctly, or explicitly stop claiming ARM support.
 
@@ -147,7 +147,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ---
 
 ### RW-05 - Clean-checkout Windows + Linux validation
-**Priority:** P0 **Status:** OPEN (must run on the release commit) **Audit:** -
+**Priority:** P0 **Status:** PARTIAL - a clean clone of the release commit passes the full Linux-side suite (fmt, clippy -D warnings, 60 tests, standalone C++ ABI test, C++ SDK test, Python SDK test, CLI doctor and distributed mTLS self-test) on aarch64 Linux; the Windows half still requires a Windows runner. **Audit:** -
 
 **Goal.** Rule out hidden dependencies on local build directories, `.venv`, or stale artifacts.
 
