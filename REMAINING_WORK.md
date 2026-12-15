@@ -28,7 +28,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 | JXV-C04 | GGUF parser OOM/stack overflow, no mmap | CLOSED - fixed | Session 8 record |
 | JXV-C05 | Sampling pipeline incomplete | CLOSED - fixed | Session 8 record |
 | JXV-C06 | AI weight/KV accounting and 2x allocation | CLOSED - fixed | Session 8 record |
-| JXV-C07 | Synthetic-only AI benchmarks | CLOSED - fixed; parity evidence needs refresh | RW-02 |
+| JXV-C07 | Synthetic-only AI benchmarks | CLOSED - real GGUF parity re-established on aarch64 (2026-12-15) | RW-02 / Session 14 |
 | JXV-H01 | `mapped_flag` race | CLOSED - fixed | Session 8 record |
 | JXV-H02 | `free()`/`map()` TOCTOU and pool over-commit | CLOSED - fixed | Session 8 record |
 | JXV-H03 | Scheduler backpressure bypass | CLOSED - fixed | Session 8 record |
@@ -84,7 +84,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ---
 
 ### RW-02 - GGUF `llama.cpp` greedy parity re-run
-**Priority:** P0 **Status:** BLOCKED (needs GGUF models and a pinned `llama.cpp` binary) **Audit:** JXV-C07 (evidence refresh)
+**Priority:** P0 **Status:** CLOSED - re-run on aarch64 Linux (2026-12-15) against `llama.cpp` build `b13269` (commit `467be7e23`, official ubuntu-arm64 binary): 48/48 greedy tokens matched exactly for both `stories15M` Q4_0 and Q8_0. Model hashes, commands and tok/s are recorded in `PERFORMANCE.md` §9 and `DEVELOPMENT_STATUS.md` Session 14. **Audit:** JXV-C07 (evidence refresh)
 
 **Goal.** Re-establish that the current dispatcher (SIMD attention, parallel GQA, SIMD normalization/activation) produces token-exact greedy output matching `llama.cpp`.
 

@@ -19,8 +19,8 @@ This document records what has actually been verified, what has not, and what mu
 | ARM NEON | Validated on aarch64 Linux | NEON parity passes under QEMU (Session 13) and the full suite passes natively on aarch64 Linux (Session 14 and `REMAINING_WORK.md` RW-05); aarch64 NEON benchmark numbers are in `PERFORMANCE.md` §8. A physical ARM board is still outstanding. |
 | Standalone CMake C++ test | Ready on x86_64 | `ctest --test-dir build-cpp-verify`: 1/1 passed with MSVC 19.52, CMake 4.5.1, and Ninja 1.13.2 (2026-12-15). |
 | AI inference | Ready (functionally) | GGUF v2/v3 loader, tokenizer, sampler, GQA, KV cache, and transformer tests pass; 48/48 greedy parity vs `llama.cpp b13269` was recorded on real `stories15M` Q4_0/Q8_0 models. |
-| AI parity re-run | **Pending** | Must be repeated after the latest SIMD/attention dispatcher changes; no GGUF model or `llama.cpp` binary is available locally. |
-| Performance | Ready with caveats | `PERFORMANCE.md` records reproducible before/after numbers; `jxvgpu benchmark memory|alloc|scheduler` now reports live bandwidth, allocation, and scheduler overhead. ARM and AVX2-without-FMA paths remain unmeasured. |
+| AI parity re-run | Ready | Re-run on aarch64 Linux (2026-12-15) against `llama.cpp b13269`: 48/48 exact greedy tokens on real `stories15M` Q4_0 and Q8_0; details in `PERFORMANCE.md` §9. |
+| Performance | Ready with caveats | `PERFORMANCE.md` records reproducible before/after numbers; `jxvgpu benchmark memory|alloc|scheduler` reports live bandwidth, allocation, and scheduler overhead; aarch64 NEON numbers and the `llama.cpp` parity/throughput comparison are in §8–§9. AVX2-without-FMA remains unmeasured. |
 | Security | Ready for review | Threat model in `SECURITY.md`; mTLS + Ed25519 identities; zero-RCE kernel allowlist; C ABI panic containment. External pentest not performed. |
 | Cross-platform CI | Ready (recorded) | GitHub Actions Linux + Windows workflows exist and previously passed; re-run on the release commit is required. |
 | Release packaging | Ready (unsigned) | Portable bundles, SBOM, and SHA-256 checksums are scripted; GPG/Sigstore signing requires release keys. |
@@ -51,7 +51,6 @@ Each open gate below is defined in full - scope, dependencies, and acceptance cr
 | Gate | Why it is open | Exit criterion |
 | --- | --- | --- |
 | ARM NEON runtime validation | Native aarch64 Linux is validated, but no physical ARM board or NEON perf characterization on real hardware | NEON parity tests pass on a physical aarch64 board (native aarch64 Linux already passes). |
-| GGUF `llama.cpp` parity re-run | No model or reference binary available locally | 48/48 (or better) exact greedy tokens on Q4_0 and Q8_0 after the latest dispatcher changes. |
 | Physical 2-host LAN soak | Requires two machines | Sustained distributed workload over real network with worker kill/failover, documented in `DEVELOPMENT_STATUS.md`. |
 | Signed release provenance | Requires GPG/Sigstore keys | Release artifacts signed/attested in CI with verifiable provenance. |
 | SDK breadth (`JXV-M08`, `JXV-L05`) | The Python wheel now builds and installs cleanly, but C/C++/Python still expose only vector, matmul, activation, normalization, and dot primitives; tensor-object operations and AI inference are not exposed | Bindings cover the documented SDK surface and a wheel installs cleanly. |
@@ -75,7 +74,7 @@ Declare `v1.0.0` only when all of the following are true:
 
 - [ ] The full validation suite passes on Windows x86_64 **and** Linux x86_64 from a clean checkout.
 - [ ] ARM NEON parity is validated on aarch64 hardware, or ARM is explicitly marked unsupported in `COMPATIBILITY.md`.
-- [ ] GGUF greedy parity against `llama.cpp` is re-established on Q4_0 and Q8_0.
+- [x] GGUF greedy parity against `llama.cpp` is re-established on Q4_0 and Q8_0.
 - [ ] A physical 2-host distributed soak test passes with failover.
 - [ ] Release artifacts are signed/attested and the SBOM is published.
 - [ ] Remaining Medium/Low audit items are fixed or explicitly accepted with rationale.

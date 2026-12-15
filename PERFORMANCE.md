@@ -180,3 +180,23 @@ Multithreading adds wakeup and synchronization overhead. Before setting any para
 2. Several 16-thread rows measured slower than the 1T scalar reference on this host (`vector_add` 0.56x, `llm_infer` FP32 0.36x, `llm_infer` Q4_0 0.36x, `sched_submit_wait` 0.30x). They are recorded as measured, not smoothed or omitted: small workloads are dominated by thread wake-up on 16 cores.
 3. `llm_infer` quantized max-abs-error is against the FP32 scalar reference and includes quantization error (`Q8_0` `1.03e-1`, `Q4_0` `4.66e-1`); it is not a parity claim. `Q8_0` measured 5.60x while `Q4_0` measured 0.36x in this run - a large asymmetry that warrants a separate investigation before either number is quoted as a kernel-level result.
 4. This is emulation-free native aarch64 execution, but it is a shared container host: absolute latencies vary with host load. Only the relative speedups in one run are meaningful.
+
+## 9. GGUF Greedy Parity & Throughput vs `llama.cpp` (aarch64, 2026-12-15)
+
+Same host and toolchain as §8. §6 recorded the earlier Windows x86_64 parity baseline (pre-R3); this section is the current-code re-run on aarch64 and supersedes it for parity evidence.
+
+- **Models (real pretrained weights):**
+  - `stories15M-q4_0.gguf` - 19,077,344 bytes, SHA-256 `66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739`
+  - `stories15M-q8_0.gguf` - 26,671,328 bytes, SHA-256 `2eda49203f2f044f3dddf29a7dd7cc861ef5a0340f518a19613d73ba6d9c06b6`
+- **Reference engine:** `llama.cpp` build `b13269` (commit `467be7e23`), official `ubuntu-arm64` binary, `llama-completion`, 4 threads, `ctx=256`, `--temp 0`.
+- **JX-VGPU:** `jxvgpu infer --max-tokens 48 --temperature 0 --top-k 0 --threads 4 --ctx 256`, ARM NEON, 4 threads.
+- **Prompt:** `Once upon a time`; 48 greedy tokens.
+
+| Model | Engine | Prefill (tok/s) | Decode (tok/s) | Greedy Parity |
+| --- | --- | --- | --- | --- |
+| `Q4_0` | `llama.cpp b13269` | 3840.3 | 2342.5 | Baseline |
+| `Q4_0` | JX-VGPU `0.1.0` (NEON) | 1278.8 | 597.6 | **48/48 exact continuation** (0.26x decode) |
+| `Q8_0` | `llama.cpp b13269` | 2839.3 | 2086.6 | Baseline |
+| `Q8_0` | JX-VGPU `0.1.0` (NEON) | 1258.4 | 581.2 | **48/48 exact continuation** (0.28x decode) |
+
+Both continuations match `llama.cpp` character for character (190 chars for Q4_0, 171 for Q8_0), so the token ids are identical under the shared tokenizer. The throughput gap is real and is the remaining performance work: `llama.cpp`'s aarch64 build uses OpenMP and weight repacking, while JX-VGPU dispatches its own NEON kernels. Single run on a shared host - treat the ratios, not the absolute tok/s, as the signal.

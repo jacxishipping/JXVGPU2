@@ -11,6 +11,7 @@
 - **Native aarch64 execution (no QEMU):** re-ran the Rust gates on an aarch64 Linux host: `cargo fmt --all -- --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` 0 warnings, and `cargo test --workspace --no-fail-fast` = 32 suites, 60 passed, 1 ignored, 0 failed.
 - **First aarch64 NEON performance numbers:** recorded in `PERFORMANCE.md` §8 from the live `jxvgpu benchmark` suite (matmul 8.26x / 171.74 GFLOP/s, softmax 3.08x, GELU 2.93x, LayerNorm 2.66x, RMSNorm 2.38x at 1T SIMD), together with the rows that measured slower than scalar (recorded, not hidden).
 - **Release documentation refresh (RW-07):** `PERFORMANCE.md` (new aarch64 section with host attribution), `CHANGELOG.md` (consolidated dated `0.1.0` release section), `PRODUCTION_READINESS.md` (matrix and verdict reconciled), and this report.
+- **GGUF `llama.cpp` parity re-run (RW-02):** 48/48 greedy tokens matched `llama.cpp` b13269 exactly on both `stories15M` Q4_0 and Q8_0; throughput recorded (JX-VGPU decode 597.6/581.2 tok/s vs `llama.cpp` 2342.5/2086.6 tok/s).
 
 ### 2. Environment and Honesty Caveat
 | Item | Value |
@@ -35,6 +36,23 @@ This is native aarch64 execution, but on a shared container host: absolute timin
 | Version | `jxvgpu --version` | `jxvgpu 0.1.0` |
 
 The clean-checkout C++ ABI/CTest, C++ RAII SDK, Python SDK and distributed mTLS self-test results are recorded in `REMAINING_WORK.md` RW-05; the earlier QEMU-emulated NEON parity run is the Session 13 report.
+
+### 4. GGUF `llama.cpp` Greedy Parity Re-run (RW-02)
+
+| Item | Value |
+| --- | --- |
+| Models | `stories15M-q4_0.gguf` (19,077,344 B, SHA-256 `66967fbe...61739`), `stories15M-q8_0.gguf` (26,671,328 B, SHA-256 `2eda4920...c06b6`) |
+| Reference | `llama.cpp` build `b13269` (commit `467be7e23`), official `ubuntu-arm64` binary, `llama-completion` |
+| Command (reference) | `llama-completion -m <model> -p "Once upon a time" -n 48 --temp 0 -t 4 -c 256 --no-warmup --no-display-prompt` |
+| Command (JX-VGPU) | `jxvgpu infer --model <model> --prompt "Once upon a time" --max-tokens 48 --temperature 0 --top-k 0 --threads 4 --ctx 256` |
+| Prompt / length | `Once upon a time` / 48 greedy tokens |
+
+| Model | JX-VGPU prefill / decode (tok/s) | `llama.cpp` prefill / decode (tok/s) | Parity |
+| --- | --- | --- | --- |
+| `Q4_0` | 1278.8 / 597.6 | 3840.3 / 2342.5 | **48/48 exact continuation** (190 chars identical) |
+| `Q8_0` | 1258.4 / 581.2 | 2839.3 / 2086.6 | **48/48 exact continuation** (171 chars identical) |
+
+Continuations are character-identical, so token ids are identical under the shared tokenizer. JX-VGPU decodes at ~0.26-0.28x of `llama.cpp` on this host; that performance gap, not correctness, is the remaining AI work.
 
 ---
 
