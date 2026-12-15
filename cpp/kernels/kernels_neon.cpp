@@ -81,6 +81,14 @@ struct RawBlockQ4_1 {
     uint8_t qs[16];
 };
 
+struct RawBlockQ6K {
+    uint8_t ql[128];
+    uint8_t qh[64];
+    int8_t scales[16];
+    uint16_t d_f16;
+};
+static_assert(sizeof(RawBlockQ6K) == 210, "Q6_K block must be 210 bytes");
+
 struct RawBlockQ4_0 {
     uint16_t d_f16;
     uint8_t qs[16];
@@ -643,6 +651,74 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_neon(const void* w_q4, const float
     }
 #else
     (void)w_q4; (void)x; (void)out; (void)out_rows; (void)blocks_per_row;
+    return JXVGPU_STATUS_UNSUPPORTED_ISA;
+#endif
+}
+
+
+// Q6_K unpacking: 6-bit value = low nibble of ql | ((2 bits of qh) << 4), biased by -32.
+inline int8x16_t q6_unpack(uint8x16_t ql, uint8x16_t qh, int qh_shift, bool high_nibble) noexcept {
+    const uint8x16_t nib = high_nibble ? vshrq_n_u8(ql, 4) : vandq_u8(ql, vdupq_n_u8(0x0f));
+    // Variable shift: `vshrq_n_u8` only accepts a compile-time immediate.
+    const uint8x16_t shifted = vshlq_u8(qh, vdupq_n_s8(static_cast<int8_t>(-qh_shift)));
+    const uint8x16_t hi = vandq_u8(shifted, vdupq_n_u8(3));
+    return vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(nib, vshlq_n_u8(hi, 4))), vdupq_n_s8(32));
+}
+
+inline void q6_fma(float32x4_t& acc, int8x16_t q, const float* xp, float scale) noexcept {
+    const int16x8_t lo = vmovl_s8(vget_low_s8(q));
+    const int16x8_t hi = vmovl_s8(vget_high_s8(q));
+    const float32x4_t s = vdupq_n_f32(scale);
+    acc = vfmaq_f32(acc, vcvtq_f32_s32(vmovl_s16(vget_low_s16(lo))), vmulq_f32(s, vld1q_f32(xp)));
+    acc = vfmaq_f32(acc, vcvtq_f32_s32(vmovl_s16(vget_high_s16(lo))), vmulq_f32(s, vld1q_f32(xp + 4)));
+    acc = vfmaq_f32(acc, vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi))), vmulq_f32(s, vld1q_f32(xp + 8)));
+    acc = vfmaq_f32(acc, vcvtq_f32_s32(vmovl_s16(vget_high_s16(hi))), vmulq_f32(s, vld1q_f32(xp + 12)));
+}
+
+jxvgpu_status_t jxvgpu_kernel_matvec_q6_k_f32_neon(const void* w_q6, const float* x, float* out, size_t out_rows, size_t blocks_per_row) {
+#if JXVGPU_HAS_ARM_NEON_TU
+    if (out_rows == 0) return JXVGPU_STATUS_OK;
+    if (w_q6 == nullptr || x == nullptr || out == nullptr) return JXVGPU_STATUS_INVALID_ARG;
+    try {
+        const auto* base = static_cast<const RawBlockQ6K*>(w_q6);
+        for (size_t r = 0; r < out_rows; ++r) {
+            const RawBlockQ6K* row = base + r * blocks_per_row;
+            float32x4_t acc = vdupq_n_f32(0.0f);
+            for (size_t b = 0; b < blocks_per_row; ++b) {
+                const uint8_t* ql = row[b].ql;
+                const uint8_t* qh = row[b].qh;
+                const int8_t* sc = row[b].scales;
+                const float d = f16_bits_to_f32_neon(row[b].d_f16);
+                const float* xb = x + b * 256;
+                for (int half = 0; half < 2; ++half) {
+                    const int y = half * 128;
+                    const int qlo = half * 64;
+                    const int qho = half * 32;
+                    const int sco = half * 8;
+                    for (int g = 0; g < 2; ++g) {
+                        const int l = g * 16;
+                        const uint8x16_t ql0 = vld1q_u8(ql + qlo + l);
+                        const uint8x16_t ql1 = vld1q_u8(ql + qlo + l + 32);
+                        const uint8x16_t qh0 = vld1q_u8(qh + qho + l);
+                        q6_fma(acc, q6_unpack(ql0, qh0, 0, false), xb + y + l,
+                               d * static_cast<float>(sc[sco + g]));
+                        q6_fma(acc, q6_unpack(ql1, qh0, 2, false), xb + y + l + 32,
+                               d * static_cast<float>(sc[sco + g + 2]));
+                        q6_fma(acc, q6_unpack(ql0, qh0, 4, true), xb + y + l + 64,
+                               d * static_cast<float>(sc[sco + g + 4]));
+                        q6_fma(acc, q6_unpack(ql1, qh0, 6, true), xb + y + l + 96,
+                               d * static_cast<float>(sc[sco + g + 6]));
+                    }
+                }
+            }
+            out[r] = vaddvq_f32(acc);
+        }
+        return JXVGPU_STATUS_OK;
+    } catch (...) {
+        return JXVGPU_STATUS_INTERNAL_ERROR;
+    }
+#else
+    (void)w_q6; (void)x; (void)out; (void)out_rows; (void)blocks_per_row;
     return JXVGPU_STATUS_UNSUPPORTED_ISA;
 #endif
 }

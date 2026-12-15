@@ -443,6 +443,13 @@ extern "C" {
         out_rows: usize,
         blocks_per_row: usize,
     ) -> i32;
+    fn jxvgpu_kernel_matvec_q6_k_f32_neon(
+        w_q6: *const core::ffi::c_void,
+        x: *const f32,
+        out: *mut f32,
+        out_rows: usize,
+        blocks_per_row: usize,
+    ) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1771,6 +1778,41 @@ impl CppKernelBridge {
             )
         };
         map_status(st, "jxvgpu_kernel_matvec_q4_1_f32_dotprod")
+    }
+
+    pub fn matvec_q6_k_f32_neon(w_bytes: &[u8], x: &[f32], out: &mut [f32]) -> JxResult<()> {
+        Self::ensure_neon()?;
+        const NAME: &str = "matvec_q6_k_f32_neon";
+        // Q6_K blocks hold 256 elements (unlike the 32-element Q4_0/Q8_0 blocks), so this
+        // validates directly instead of using `check_matvec_quant`.
+        if x.is_empty() || !x.len().is_multiple_of(256) {
+            return Err(JxError::InvalidArgument(format!(
+                "{NAME}: in_cols ({}) must be a multiple of 256",
+                x.len()
+            )));
+        }
+        let blocks = x.len() / 256;
+        let expected = out
+            .len()
+            .checked_mul(blocks)
+            .and_then(|v| v.checked_mul(210))
+            .ok_or_else(|| JxError::InvalidArgument(format!("{NAME}: dimension overflow")))?;
+        if w_bytes.len() != expected {
+            return Err(JxError::InvalidArgument(format!(
+                "{NAME}: quantized bytes ({}) != expected ({expected})",
+                w_bytes.len()
+            )));
+        }
+        let st = unsafe {
+            jxvgpu_kernel_matvec_q6_k_f32_neon(
+                w_bytes.as_ptr() as *const core::ffi::c_void,
+                x.as_ptr(),
+                out.as_mut_ptr(),
+                out.len(),
+                blocks,
+            )
+        };
+        map_status(st, "jxvgpu_kernel_matvec_q6_k_f32_neon")
     }
 
     fn check_matvec_dense(

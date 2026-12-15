@@ -12,7 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - `Q4_1` GGML tensor support (GGUF type 3, `w = d*q + m`) with scalar, NEON and SDOT matvec kernels, so community quants that mix `Q4_0`/`Q4_1`/`Q6_K` tensors load.
-- The `Q6_K` row dot now dispatches its multiply-add to the SIMD f32 kernel after dequantization (+55% decode on a mixed-quant 3B model).
+- The `Q6_K` row dot now dispatches its multiply-add to the SIMD f32 kernel after dequantization, and a fused NEON `Q6_K` matvec unpacks the 6-bit weights and accumulates in registers (+70% decode on a mixed-quant 3B model versus the scalar Q6_K path).
 - ARMv8.2-A SDOT quantized matvec kernels (`Q4_0`, `Q8_0`) in a `+dotprod` translation unit with runtime dispatch and NEON fallback, plus residual activation quantization to keep greedy parity. On aarch64 `stories15M` Q4_0 decode improved from ~400 to ~700 tok/s at 1 thread and from ~690 to ~1010 tok/s at 16 threads, with output still 48/48 identical to `llama.cpp`.
 - Hardware FP16 conversion (`vcvt_f32_f16`) with two accumulators in the NEON F16 matvec used by the LM head (+5% 1-thread decode).
 - Multi-token Q4_0 SDOT matmul kernel (`jxvgpu_kernel_matmul_q4_0_f32_dotprod`) that reuses each weight block across four prompt tokens; the prefill path now calls it once per chunk (+19% prefill at 4 threads, 5,120 tok/s on a 101-token prompt).

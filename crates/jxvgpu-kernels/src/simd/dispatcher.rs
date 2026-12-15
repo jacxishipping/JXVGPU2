@@ -343,6 +343,24 @@ impl SimdDispatcher {
         }
     }
 
+    /// Dispatches multi-row GGML `Q6_K` matrix-vector multiply.
+    ///
+    /// Returns `Unsupported` when the host has no NEON implementation, so callers can fall back
+    /// to the scalar per-row dot.
+    pub fn dispatch_matvec_q6_k_f32(
+        &self,
+        w_q6_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+    ) -> JxResult<()> {
+        match self.selected_isa {
+            SimdTier::Neon => CppKernelBridge::matvec_q6_k_f32_neon(w_q6_bytes, x, out),
+            _ => Err(jxvgpu_core::JxError::Unsupported(
+                "Q6_K matvec needs the ARM NEON kernel on this host".into(),
+            )),
+        }
+    }
+
     /// Multi-token Q4_0 matmul with a strided output view (`out[s * out_stride + o]`).
     ///
     /// Uses the SDOT kernel, which loads each weight block once for four tokens, when the host

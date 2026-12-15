@@ -194,6 +194,8 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_scalar(
     const void* w_q4, const float* x, float* out, size_t out_rows, size_t blocks_per_row);
 jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_neon(
     const void* w_q4, const float* x, float* out, size_t out_rows, size_t blocks_per_row);
+jxvgpu_status_t jxvgpu_kernel_matvec_q6_k_f32_neon(
+    const void* w_q6, const float* x, float* out, size_t out_rows, size_t blocks_per_row);
 
 #ifdef __cplusplus
 }

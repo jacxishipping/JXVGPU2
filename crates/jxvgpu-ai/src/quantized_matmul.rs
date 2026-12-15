@@ -544,7 +544,19 @@ fn matvec_weight_chunk(
         WeightFormat::Q8_0 => dispatcher.dispatch_matvec_q8_0_f32(w_chunk, x, out),
         WeightFormat::Q4_0 => dispatcher.dispatch_matvec_q4_0_f32(w_chunk, x, out),
         WeightFormat::Q4_1 => dispatcher.dispatch_matvec_q4_1_f32(w_chunk, x, out),
-        WeightFormat::BF16 | WeightFormat::Q6K => {
+        WeightFormat::Q6K => match dispatcher.dispatch_matvec_q6_k_f32(w_chunk, x, out) {
+            Ok(()) => Ok(()),
+            // No NEON Q6_K kernel on this host: fall back to the scalar per-row dot.
+            Err(JxError::Unsupported(_)) => {
+                for (o, dst) in out.iter_mut().enumerate() {
+                    let w_row = &w_chunk[o * row_bytes..(o + 1) * row_bytes];
+                    *dst = dot_weight_row(fmt, w_row, x, dispatcher)?;
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        },
+        WeightFormat::BF16 => {
             for (o, dst) in out.iter_mut().enumerate() {
                 let w_row = &w_chunk[o * row_bytes..(o + 1) * row_bytes];
                 *dst = dot_weight_row(fmt, w_row, x, dispatcher)?;
