@@ -180,6 +180,14 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
         for (size_t b = 0; b < blocks_per_row; ++b) {
             const int8x16_t xa = vld1q_s8(q1.data() + b * 32);
             const int8x16_t xb = vld1q_s8(q1.data() + b * 32 + 16);
+            // One hardware conversion for all four weight scales instead of four scalar
+            // f16 decodes, scaled by the activation block scale once.
+            const uint16_t dvals[4] = {rows[0][b].d_f16, rows[1][b].d_f16, rows[2][b].d_f16,
+                                      rows[3][b].d_f16};
+            float sc[4];
+            vst1q_f32(sc, vmulq_f32(
+                             vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t*>(dvals))),
+                             vdupq_n_f32(d1[b])));
 #pragma clang loop unroll(full)
             for (int i = 0; i < 4; ++i) {
                 const uint8x16_t packed = vld1q_u8(rows[i][b].qs);
@@ -187,10 +195,9 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
                     vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed, mask_lo)), eight);
                 const int8x16_t hi =
                     vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
-                const float dw = f16_to_f32(rows[i][b].d_f16);
                 const int32x4_t p_both =
                     vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo, xa), hi, xb);
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(p_both), vdupq_n_f32(dw * d1[b]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(p_both), vdupq_n_f32(sc[i]));
             }
         }
         for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
@@ -238,14 +245,19 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q8_0_f32_dotprod(
         for (size_t b = 0; b < blocks_per_row; ++b) {
             const int8x16_t xa = vld1q_s8(qx.data() + b * 32);
             const int8x16_t xb = vld1q_s8(qx.data() + b * 32 + 16);
+            const uint16_t dvals[4] = {rows[0][b].d_f16, rows[1][b].d_f16, rows[2][b].d_f16,
+                                      rows[3][b].d_f16};
+            float sc[4];
+            vst1q_f32(sc, vmulq_f32(
+                             vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t*>(dvals))),
+                             vdupq_n_f32(dx[b])));
 #pragma clang loop unroll(full)
             for (int i = 0; i < 4; ++i) {
                 const int8x16_t w_lo = vld1q_s8(rows[i][b].qs);
                 const int8x16_t w_hi = vld1q_s8(rows[i][b].qs + 16);
-                const float dw = f16_to_f32(rows[i][b].d_f16);
                 const int32x4_t s_both =
                     vdotq_s32(vdotq_s32(vdupq_n_s32(0), w_lo, xa), w_hi, xb);
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(s_both), vdupq_n_f32(dw * dx[b]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(s_both), vdupq_n_f32(sc[i]));
             }
         }
         for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
