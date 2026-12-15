@@ -27,7 +27,33 @@ cargo run --release -p jxvgpu-cli -- benchmark tensor --batch 2 --seq 128 --hidd
 cargo run --release -p jxvgpu-cli -- benchmark ai --layers 2 --hidden 256 --prompt-len 16 --gen-tokens 8
 ```
 
-## 3. External Baseline Comparisons
+## 3. Saving and Comparing Runs
+
+`--save` writes the full JSON report (host metadata included) and `--compare` diffs a new run
+against a saved baseline, so performance claims are reproducible instead of hand-copied.
+Both flags belong to `benchmark` itself, before the subcommand:
+
+```bash
+# Save a baseline from the full suite
+cargo run --release -p jxvgpu-cli -- benchmark --save baseline.json
+
+# Re-run later and print per-case latency/throughput deltas
+cargo run --release -p jxvgpu-cli -- benchmark --compare baseline.json
+
+# Machine-readable comparison (baseline, current, deltas, missing_from_current)
+cargo run --release -p jxvgpu-cli -- benchmark --compare baseline.json --json
+
+# Works with targeted workloads too
+cargo run --release -p jxvgpu-cli -- benchmark --save matmul.json matmul --dim 512
+cargo run --release -p jxvgpu-cli -- benchmark --compare matmul.json matmul --dim 512
+```
+
+Cases are matched by `(workload, backend_label, dimensions)`. A baseline case missing from the
+current run is listed rather than silently dropped, and the comparison prints a warning when the
+host (`cpu_model` / `architecture`) differs from the baseline, because then the deltas mix host
+and code changes. Only compare runs from the same host and thread configuration.
+
+## 4. External Baseline Comparisons
 
 To compare JX-VGPU fairly against external engines (OpenBLAS, BLIS, oneDNN, `llama.cpp`):
 1. Pin identical thread counts (`--max-threads` / `OPENBLAS_NUM_THREADS` / `llama-bench -t`).

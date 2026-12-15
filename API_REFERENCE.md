@@ -41,6 +41,10 @@ fn main() -> jxvgpu_core::JxResult<()> {
 - `VirtualDeviceHandle::{id, capabilities, active_simd_tier, allocate, free, copy, fill, memory_status, tensor_backend, create_command_queue}`
 - `VirtualCommandQueue::{execute, synchronize, last_dispatch_receipt}`
 
+Queued kernels are hazard-tracked per buffer: a command that reads a buffer written by an in-flight command (or writes a buffer another command reads or writes) is ordered after it automatically, while commands on disjoint buffers still run concurrently. `synchronize` remains the way to join everything before reading results back.
+
+Under the hood this is `jxvgpu_scheduler::CommandQueue::enqueue_with_dependencies(name, reads, writes, job)`, which SDK users can also call directly with their own buffer ids.
+
 ### Memory Placement (`jxvgpu-memory`)
 - `MemoryPolicy::with_numa_node(node) -> MemoryPolicy`: opt-in NUMA placement for new allocations. On Linux the fresh pages are bound with `mbind(MPOL_BIND)` (page-aligned/large buffers only); when the kernel or sandbox does not implement `mbind`, and on non-Linux platforms, allocation falls back to the OS default placement. Nodes outside the supported mask or non page-aligned requests return an explicit error.
 
