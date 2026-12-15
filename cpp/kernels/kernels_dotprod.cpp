@@ -159,8 +159,7 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
     quantize_residual(x, blocks_per_row, q1.data(), d1.data(), q2.data(), d2.data(), s2.data());
     const int8x16_t eight = vdupq_n_s8(8);
     const uint8x16_t mask_lo = vdupq_n_u8(0x0f);
-    for (size_t r = 0; r < out_rows; ++r) {
-        const RawBlockQ4_0* row = base + r * blocks_per_row;
+    auto row_dot = [&](const RawBlockQ4_0* row) -> float {
         float32x4_t acc = vdupq_n_f32(0.0f);
         for (size_t b = 0; b < blocks_per_row; ++b) {
             const uint8x16_t packed = vld1q_u8(row[b].qs);
@@ -182,8 +181,43 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
             acc = vfmaq_f32(acc, vcvtq_f32_s32(q_lo), vdupq_n_f32(dw * d2[b]));
             acc = vfmaq_f32(acc, vcvtq_f32_s32(q_hi), vdupq_n_f32(dw * d2[b]));
         }
-        out[r] = vaddvq_f32(acc);
+        return vaddvq_f32(acc);
+    };
+    // Four output rows share one activation load per block, and their independent
+    // accumulator chains hide the FMA latency.
+    size_t r = 0;
+    for (; r + 4 <= out_rows; r += 4) {
+        const RawBlockQ4_0* rows[4] = {
+            base + (r + 0) * blocks_per_row, base + (r + 1) * blocks_per_row,
+            base + (r + 2) * blocks_per_row, base + (r + 3) * blocks_per_row};
+        float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
+                             vdupq_n_f32(0.0f)};
+        for (size_t b = 0; b < blocks_per_row; ++b) {
+            const int8x16_t x1a = vld1q_s8(q1.data() + b * 32);
+            const int8x16_t x1b = vld1q_s8(q1.data() + b * 32 + 16);
+            const int8x16_t x2a = vld1q_s8(q2.data() + b * 32);
+            const int8x16_t x2b = vld1q_s8(q2.data() + b * 32 + 16);
+#pragma clang loop unroll(full)
+            for (int i = 0; i < 4; ++i) {
+                const uint8x16_t packed = vld1q_u8(rows[i][b].qs);
+                const int8x16_t lo =
+                    vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed, mask_lo)), eight);
+                const int8x16_t hi =
+                    vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
+                const float dw = f16_to_f32(rows[i][b].d_f16);
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), lo, x1a)),
+                                  vdupq_n_f32(dw * d1[b * 2]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), hi, x1b)),
+                                  vdupq_n_f32(dw * d1[b * 2 + 1]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), lo, x2a)),
+                                  vdupq_n_f32(dw * d2[b]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), hi, x2b)),
+                                  vdupq_n_f32(dw * d2[b]));
+            }
+        }
+        for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
     }
+    for (; r < out_rows; ++r) out[r] = row_dot(base + r * blocks_per_row);
     return JXVGPU_STATUS_OK;
 #else
     (void)w_q4; (void)x; (void)out; (void)out_rows; (void)blocks_per_row;
@@ -204,8 +238,7 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q8_0_f32_dotprod(
     dx.resize(blocks_per_row * 2);
     sx.resize(blocks_per_row * 2);
     quantize_primary(x, blocks_per_row * 2, qx.data(), dx.data(), sx.data());
-    for (size_t r = 0; r < out_rows; ++r) {
-        const RawBlockQ8_0* row = base + r * blocks_per_row;
+    auto row_dot = [&](const RawBlockQ8_0* row) -> float {
         float32x4_t acc = vdupq_n_f32(0.0f);
         for (size_t b = 0; b < blocks_per_row; ++b) {
             const int32x4_t s_lo = vdotq_s32(vdupq_n_s32(0), vld1q_s8(row[b].qs),
@@ -216,8 +249,33 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q8_0_f32_dotprod(
             acc = vfmaq_f32(acc, vcvtq_f32_s32(s_lo), vdupq_n_f32(dw * dx[b * 2]));
             acc = vfmaq_f32(acc, vcvtq_f32_s32(s_hi), vdupq_n_f32(dw * dx[b * 2 + 1]));
         }
-        out[r] = vaddvq_f32(acc);
+        return vaddvq_f32(acc);
+    };
+    // Four output rows share one activation load per block.
+    size_t r = 0;
+    for (; r + 4 <= out_rows; r += 4) {
+        const RawBlockQ8_0* rows[4] = {
+            base + (r + 0) * blocks_per_row, base + (r + 1) * blocks_per_row,
+            base + (r + 2) * blocks_per_row, base + (r + 3) * blocks_per_row};
+        float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
+                             vdupq_n_f32(0.0f)};
+        for (size_t b = 0; b < blocks_per_row; ++b) {
+            const int8x16_t xa = vld1q_s8(qx.data() + b * 32);
+            const int8x16_t xb = vld1q_s8(qx.data() + b * 32 + 16);
+#pragma clang loop unroll(full)
+            for (int i = 0; i < 4; ++i) {
+                const int8x16_t w_lo = vld1q_s8(rows[i][b].qs);
+                const int8x16_t w_hi = vld1q_s8(rows[i][b].qs + 16);
+                const float dw = f16_to_f32(rows[i][b].d_f16);
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), w_lo, xa)),
+                                  vdupq_n_f32(dw * dx[b * 2]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), w_hi, xb)),
+                                  vdupq_n_f32(dw * dx[b * 2 + 1]));
+            }
+        }
+        for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
     }
+    for (; r < out_rows; ++r) out[r] = row_dot(base + r * blocks_per_row);
     return JXVGPU_STATUS_OK;
 #else
     (void)w_q8; (void)x; (void)out; (void)out_rows; (void)blocks_per_row;

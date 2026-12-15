@@ -236,7 +236,9 @@ After §10 the remaining gap was per-thread kernel efficiency: on `stories15M` Q
 | 1 | 397-400 | **690-700** |
 | 16 | 692 (post-§10) | **1005-1019** |
 
-Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15M` Q4_0 and Q8_0, so the residual quantization was sufficient to keep token-exact output. The remaining gap to `llama.cpp` at 1T (~700 vs ~1553 tok/s) is now kernel micro-architecture (multi-row blocking, weight repacking, wider dot-product scheduling) rather than an instruction-set mismatch.
+Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15M` Q4_0 and Q8_0, so the residual quantization was sufficient to keep token-exact output.
+
+**Multi-row blocking.** The SDOT matvec kernels now process four output rows together, sharing one activation load per weight block and interleaving four independent accumulator chains. `stories15M` Q4_0 decode at 1 thread rose from ~700 to 880-900 tok/s (parity unchanged), i.e. ~2.25x the pre-SDOT baseline. The remaining gap to `llama.cpp` at 1T (~900 vs ~1553 tok/s) is now weight-layout and scheduling: `llama.cpp` repacks weights for its dot kernels, while JX-VGPU consumes the GGUF layout directly.
 
 **Kernel tests.** `dotprod_q4_0_matvec_matches_scalar_reference` (1e-3 relative vs the FP32 scalar kernel, realistic 288x9 dimensions) and `dotprod_q8_0_matvec_matches_quantized_reference` (exact simulation of the per-16 quantization with f64 accumulation) run when the host advertises dot-product support.
 
