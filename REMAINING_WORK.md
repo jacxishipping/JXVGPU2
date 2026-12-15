@@ -5,7 +5,7 @@
 **Reconciled against:** `main` at the Session 14 release-documentation refresh (2026-12-15)
 **Owner document for:** every open item between the current release candidate and `v1.0.0` GA
 
-This document defines each remaining item with its goal, scope, dependencies, and exit criteria. `PRODUCTION_READINESS.md` records readiness; `ROADMAP.md` records phases; `AUDIT_REPORT.md` records the original read-only audit (performed at commit `17bb47c`). This file is the single place where the *remaining* work is specified and dispositioned.
+This document defines each remaining item with its goal, scope, dependencies, and exit criteria. `PRODUCTION_READINESS.md` records readiness; `ROADMAP.md` records phases; `AUDIT_REPORT.md` records the original read-only audit (performed at commit `17bb47c`); `docs/architecture/kernel-performance-roadmap.md` plans the remaining kernel-performance work. This file is the single place where the *remaining* work is specified and dispositioned.
 
 > The audit was performed at an older commit. Every audit ID below has been re-checked against current code; "Fixed" means the fix is present at HEAD, not merely planned.
 
