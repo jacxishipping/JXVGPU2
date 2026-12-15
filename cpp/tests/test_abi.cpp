@@ -416,6 +416,48 @@ int main() {
         return fail("matvec_q4_0 neon mismatch vs scalar");
     }
 
+    // Q4_1: unsigned nibbles plus an f16 minimum offset (w = d*q + m).
+    struct Q41Block {
+        uint16_t d_f16;
+        uint16_t m_f16;
+        uint8_t qs[16];
+    };
+    static_assert(sizeof(Q41Block) == 20, "Q4_1 block layout must match the ABI");
+    std::vector<Q41Block> mq41(MV_ROWS * BLOCKS_PER_ROW);
+    for (size_t block = 0; block < mq41.size(); ++block) {
+        mq41[block].d_f16 = 0x3800u; // f16(0.5)
+        mq41[block].m_f16 = 0xB000u; // f16(-0.5)
+        for (size_t i = 0; i < 16; ++i) {
+            const uint8_t lo = static_cast<uint8_t>((block + i) % 15);
+            const uint8_t hi = static_cast<uint8_t>((block * 3 + i + 1) % 15);
+            mq41[block].qs[i] = static_cast<uint8_t>(lo | (hi << 4));
+        }
+    }
+    std::vector<float> mq41_ref(MV_ROWS, 0.0f), mq41_neon(MV_ROWS, 0.0f);
+    if (jxvgpu_kernel_matvec_q4_1_f32_scalar(
+            mq41.data(), mqx.data(), mq41_ref.data(), MV_ROWS, BLOCKS_PER_ROW) !=
+            JXVGPU_STATUS_OK ||
+        jxvgpu_kernel_matvec_q4_1_f32_neon(
+            mq41.data(), mqx.data(), mq41_neon.data(), MV_ROWS, BLOCKS_PER_ROW) !=
+            JXVGPU_STATUS_OK ||
+        !all_close(mq41_ref, mq41_neon, 1e-3f)) {
+        return fail("matvec_q4_1 neon mismatch vs scalar");
+    }
+
+    // SwiGLU activation.
+    std::vector<float> silu_gate(N), silu_up(N), silu_ref(N, 0.0f), silu_neon(N, 0.0f);
+    for (size_t i = 0; i < N; ++i) {
+        silu_gate[i] = (static_cast<float>(i % 21) - 10.0f) * 0.3f;
+        silu_up[i] = (static_cast<float>(i % 7) - 3.0f) * 0.4f;
+    }
+    if (jxvgpu_kernel_silu_mul_f32_scalar(
+            silu_gate.data(), silu_up.data(), silu_ref.data(), N) != JXVGPU_STATUS_OK ||
+        jxvgpu_kernel_silu_mul_f32_neon(
+            silu_gate.data(), silu_up.data(), silu_neon.data(), N) != JXVGPU_STATUS_OK ||
+        !all_close(silu_ref, silu_neon, 1e-5f)) {
+        return fail("silu_mul neon mismatch vs scalar");
+    }
+
 #endif
     std::printf(
         "PASS: jxvgpu_abi_tests (ABI %u.%u.%u, compiler=%s, std=%s, profile=%s)\n",
