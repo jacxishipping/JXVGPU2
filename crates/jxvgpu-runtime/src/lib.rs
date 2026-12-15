@@ -1129,10 +1129,12 @@ impl JxVgpuRuntime {
         let mem_mgr = Arc::new(ModelMemoryManager::new(mem));
         let disp = SimdDispatcher::new(&self.host, None, threads);
         let selected_isa = disp.selected_isa();
-        let exec = Arc::new(ParallelExecutor::new(SchedulerConfig::for_workers(
-            threads,
-            SchedulingPolicy::Throughput,
-        )));
+        let mut sched_cfg = SchedulerConfig::for_workers(threads, SchedulingPolicy::Throughput);
+        // Phase-2 experiment: opt-in core pinning (off by default).
+        if std::env::var_os("JXVGPU_PIN_CORES").is_some() {
+            sched_cfg.enable_core_affinity = true;
+        }
+        let exec = Arc::new(ParallelExecutor::new(sched_cfg));
 
         let t_load = Instant::now();
         let model = Arc::new(TransformerModel::from_gguf_file(
