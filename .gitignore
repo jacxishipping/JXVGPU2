@@ -18,3 +18,8 @@ Thumbs.db
 .venv/
 *.egg-info/
 build/
+
+# Python build outputs
+bindings/python/dist/
+bindings/python/build/
+*.egg-info/
