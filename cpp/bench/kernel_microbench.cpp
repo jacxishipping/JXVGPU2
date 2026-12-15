@@ -121,15 +121,15 @@ int main(int argc, char** argv) {
             const double denom = std::max(1.0, static_cast<double>(std::abs(ref[r])));
             worst = std::max(worst, std::abs(static_cast<double>(ref[r]) - out[r]) / denom);
         }
-        std::printf("parity max relative error: %.3e\n", worst);
+        std::printf("parity vs FP32 scalar (includes int8 quant error): %.3e\n", worst);
     }
 
     const double macs = static_cast<double>(rows) * static_cast<double>(in_cols);
     const double weight_bytes = static_cast<double>(weights.size());
     std::printf("shape: %zu x %zu (%.1f MiB weights)\n", rows, in_cols,
                 weight_bytes / (1024.0 * 1024.0));
-    std::printf("%7s %12s %12s %12s %12s\n", "threads", "kernel ms", "GFLOP/s", "kernel GB/s",
-                "stream GB/s");
+    std::printf("%7s %12s %12s %12s %12s %12s\n", "threads", "kernel ms", "GFLOP/s",
+                "kernel GB/s", "stream GB/s", "interleaved");
 
     for (size_t th = 1; th <= max_threads; th *= 2) {
         const double kt = best_of(5, [&] {
@@ -157,8 +157,24 @@ int main(int argc, char** argv) {
             for (auto& w : workers) w.join();
             for (float v : partial) sink += v;
         });
-        std::printf("%7zu %12.3f %12.2f %12.2f %12.2f\n", th, kt * 1e3,
-                    2.0 * macs / kt / 1e9, weight_bytes / kt / 1e9, weight_bytes / st / 1e9);
+        // Same kernel, but four-row groups are dealt round-robin across threads instead of
+        // contiguous ranges, so concurrent workers touch rows spread over the whole matrix.
+        const double it = best_of(5, [&] {
+            std::vector<std::thread> workers;
+            for (size_t t = 0; t < th; ++t) {
+                workers.emplace_back([&, t] {
+                    for (size_t g = t; g * 4 + 4 <= rows; g += th) {
+                        jxvgpu_kernel_matvec_q4_0_f32_dotprod(
+                            weights.data() + g * 4 * blocks * sizeof(BlockQ4_0), x.data(),
+                            out.data() + g * 4, 4, blocks);
+                    }
+                });
+            }
+            for (auto& w : workers) w.join();
+        });
+        std::printf("%7zu %12.3f %12.2f %12.2f %12.2f %12.2f\n", th, kt * 1e3,
+                    2.0 * macs / kt / 1e9, weight_bytes / kt / 1e9, weight_bytes / st / 1e9,
+                    weight_bytes / it / 1e9);
         if (sink == 12345.0f) std::printf(" ");
     }
     return 0;
