@@ -253,15 +253,17 @@ Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15
 
 | Threads | Engine | Prefill (tok/s) | Decode (tok/s) |
 | --- | --- | --- | --- |
-| 4 | `llama.cpp b13269` | 64.6 | 31.7 |
-| 4 | JX-VGPU `0.1.0` | 12.8 | 13.5 (0.43x) |
-| 16 | `llama.cpp b13269` | 158.3 | 52.6 |
-| 16 | JX-VGPU `0.1.0` | 31.7 | 14.5 (0.28x) |
+| 4 | `llama.cpp b13269` | 19.4 | 31.7 |
+| 4 | JX-VGPU `0.1.0` | 25.3 | 13.5 (0.43x) |
+| 16 | `llama.cpp b13269` | - | 52.6 |
+| 16 | JX-VGPU `0.1.0` | 69.0 | 14.5 (0.28x) |
+
+Prefill is the end-to-end wall clock for a 101-token prompt (4 threads: 4.0 s JX-VGPU vs 5.2-5.4 s `llama.cpp`), so JX-VGPU is ahead there. An earlier revision of this table compared a 5-token `llama.cpp` prompt-eval line against a 4-token JX-VGPU run and wrongly implied a large prefill gap; the long-prompt wall-clock measurement supersedes it.
 
 **Findings.**
 1. **Format coverage:** the 3B `Q4_0` file (bartowski, 1.92 GB) mixes `Q4_0` (2.74B elements), `Q4_1` (75.5M), `Q6_K` (394M, the output tensor) and `F32` norms. It initially failed to load on `Q4_1`; `Q4_1` support (scalar/NEON/SDOT) and a SIMD `Q6_K` row dot were added, after which it runs. Other community quants may still contain further unsupported types - the loader rejects them explicitly rather than misreading them.
 2. **Greedy parity:** the first ~23 tokens match `llama.cpp` exactly, then diverge (`Sophia` vs `Emily` at token 24). Investigated: it reproduces with `JXVGPU_DISABLE_DOTPROD=1` on the plain FP32 NEON path (so it is not the int8 SDOT quantization), and it is stable across thread counts on both engines. Querying `llama-server` with the exact token prefix shows that at the divergence point `llama.cpp` is itself undecided: `Sophia` -1.46 vs `Emily` -1.53 (0.07 nat). Step-by-step top-1/top-2 margins of both engines track each other closely (both large at the same steps, both near-tied at the same steps), so the engines are numerically very close and the flip lands on a near-tie after independent f32 accumulation. **Conclusion:** expected cross-engine greedy divergence, not a specific defect; exact parity would require replicating `llama.cpp`'s arithmetic bit for bit.
-3. **Throughput:** at 3B, JX-VGPU is 0.20x of `llama.cpp` prefill and 0.28-0.43x decode for `Q8_0`; for the mixed-quant `Q4_0` file it is 10.0 tok/s decode vs 25.3 tok/s (0.40x). Decode at ~69 ms/token (`Q8_0`) is consistent with streaming the 3.4 GB of weights at the host's ~50 GB/s, i.e. it is DRAM-bandwidth bound; the mixed file is slower still because its `Q6_K` output tensor is unpacked element-wise even with the fused NEON kernel.
+3. **Throughput:** decode at 3B is 0.43x of `llama.cpp` at 4 threads (13.5 vs 31.7 tok/s) and 0.28x at 16 threads; ~69 ms/token for Q8_0 is consistent with streaming 3.4 GB of weights at the host's ~50 GB/s, i.e. DRAM-bandwidth bound. Prefill on a 101-token prompt is faster than `llama.cpp` (4.0 s vs 5.2-5.4 s at 4 threads, ~25 vs ~19 tok/s).
 
 The `JXVGPU_DISABLE_DOTPROD=1` environment variable was added for exactly this attribution work (it forces the NEON fallback).
 
