@@ -8,7 +8,7 @@ container host described in `PERFORMANCE.md` §8.
 
 | Measurement | JX-VGPU | Reference |
 | --- | --- | --- |
-| `stories15M` Q4_0 decode, 1T | ~1083 tok/s | `llama.cpp` ~1553 (0.70x) |
+| `stories15M` Q4_0 decode, 1T | ~1460 tok/s | `llama.cpp` ~1553 (0.94x) |
 | `stories15M` Q4_0 decode, 16T | ~1040 tok/s | `llama.cpp` ~2234 |
 | 3B Q8_0 decode, 1T | 5.3 tok/s | `llama.cpp` 7.2 (0.74x) |
 | 3B Q8_0 decode, 8T pinned | ~30 tok/s | `llama.cpp` 52.5 @16T |
@@ -83,7 +83,13 @@ next step is instruction-count reduction (M2), not memory-level parallelism.
   below the ceiling) or memory-level parallelism (if the ceiling itself is low).
 - Exit: a table of ceiling vs achieved bandwidth per configuration.
 
-### M2 - New GEMV micro-kernel (large, the core work)
+### M2 - New GEMV micro-kernel (large, the core work) - DONE (exit criteria met)
+
+Delivered: residual-term removal (+13%), vectorized weight scales (+7%), two-block unrolling
+(+11%) - 1083 -> ~1460 tok/s on the 15M 1T benchmark (1.35x, target was 1.3x) with exact greedy
+parity on Q4_0 and Q8_0. The full design space (8-row blocking, repacking, FMLAL, prefetch,
+interleaved rows, compiler unroll hints) was measured and everything that did not win was
+reverted; see the falsified list above.
 Design space, to be driven by M1:
 1. **Register-blocked rows x blocks**: hold N weight blocks in registers and M rows, e.g. 4 rows
    x 2 blocks, with explicit load scheduling (load next while computing current).
@@ -98,12 +104,21 @@ Design space, to be driven by M1:
 - Exit: a kernel that is at least 1.3x the current one on the 15M 1T benchmark with exact
   greedy parity (`stories15M` Q4_0 and Q8_0 vs `llama.cpp` b13269), and a recorded summary.
 
-### M3 - Integrate and re-baseline (medium)
+### M3 - Integrate and re-baseline (medium) - DONE
+
+All winning kernels are wired through the dispatcher with tier fallbacks, and the full gate set
+(fmt, clippy, workspace tests, C++ ABI/CTest, greedy parity, benchmarks) passes on the final build.
 - Wire the winning kernel through the dispatcher (all tiers keep a correct fallback).
 - Re-run the full gate set: fmt, clippy, tests, ABI tests, parity, benchmarks.
 - Exit: parity exact, no gate regressions, `PERFORMANCE.md` updated.
 
-### M4 - Parallel bandwidth (medium)
+### M4 - Parallel bandwidth (medium) - NEXT
+
+The open problem: 3B decode reaches ~28 tok/s (8T pinned) against `llama.cpp`'s 52.5 (16T), and
+the kernel is at 56% of the measured streaming ceiling at 16T. Contiguous row ranges are already
+better than interleaved assignment (measured), and core pinning only helps while workers fit the
+CPU set. Remaining levers are deeper register tiling of the row loop and memory-level parallelism
+inside the kernel.
 - With the kernel fixed, re-sweep threads and pinning; measure effective GB/s per thread count.
 - Test whether the ceiling is HBM/L3 or worker contention (M1's ceiling table gives the answer).
 - Exit: 3B decode >= 40 tok/s at the best thread configuration, documented with the sweep.
