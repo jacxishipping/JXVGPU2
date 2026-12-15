@@ -131,6 +131,17 @@ impl Sampler {
 
         // 2. Greedy argmax when temperature <= 0.0
         if cfg.temperature <= 0.0 {
+            // Debug aid for cross-engine parity work: print the top-5 logits per step.
+            if std::env::var_os("JXVGPU_DEBUG_LOGITS").is_some() {
+                let mut top: Vec<(usize, f32)> = adjusted.iter().copied().enumerate().collect();
+                top.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let top: Vec<String> = top
+                    .iter()
+                    .take(5)
+                    .map(|(i, v)| format!("{i}:{v:.4}"))
+                    .collect();
+                eprintln!("[logits] {}", top.join(" "));
+            }
             let mut best_idx = 0usize;
             let mut best_val = f32::NEG_INFINITY;
             for (idx, &v) in adjusted.iter().enumerate() {
