@@ -217,3 +217,13 @@ While comparing against `llama.cpp` (§9), decode throughput collapsed as thread
 | 16 | 40.6 | **692.2** |
 
 Greedy output remains 48/48 identical to `llama.cpp` after the change. The scheduler micro-benchmark also improved at 16 threads from 23.3 µs to 7.6 µs per submitted task.
+
+## 11. Single-Thread Kernel Gap Investigation (2026-12-15)
+
+After §10 the remaining gap is per-thread kernel efficiency: on `stories15M` Q4_0, 1-thread decode is ~400 tok/s for JX-VGPU vs ~1553 tok/s for `llama.cpp` b13269 on this host (3.9x).
+
+**What was measured.** Rewriting the NEON matvec kernels (`f32`, `f16`, `q8_0`, `q4_0`) to use four independent accumulators, and converting FP16 weights with hardware `vcvt_f32_f16` instead of scalar bit manipulation, made decode ~10% *slower* (400 -> 350-360 tok/s across three consistent runs). The changes were reverted; the baseline was re-measured at 399-400 tok/s to rule out host drift.
+
+**Why the gap is structural.** `llama.cpp` reports `DOTPROD = 1` on this host: its arm64 build uses the ARMv8.2-A integer dot-product instructions (`SDOT`/`UDOT`, 4 int8 MACs per lane per instruction) on Q8_0-quantized activations. JX-VGPU's NEON path widens int8 to f32 and uses FP32 FMA, which caps arithmetic throughput roughly 4x lower - matching the observed ratio. No amount of accumulator unrolling fixes an instruction-set difference.
+
+**What closing it requires (not done).** A runtime-dispatched SDOT path: quantize the activation vector to Q8_0 blocks, add `q4_0 x q8_0` / `q8_0 x q8_0` integer dot kernels in a translation unit compiled for `armv8.2-a+dotprod`, and select them only when the CPU advertises dot-product support (falling back to the current NEON kernels). This also needs per-host validation of the quantization parity tolerances.
