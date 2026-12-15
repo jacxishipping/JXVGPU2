@@ -79,6 +79,34 @@ inline float dot_q4_row_scalar(const RawBlockQ4_0* blocks, const float* x, size_
     return static_cast<float>(total);
 }
 
+struct RawBlockQ4_1 {
+    uint16_t d_f16;
+    uint16_t m_f16;
+    uint8_t qs[16];
+};
+static_assert(sizeof(RawBlockQ4_1) == 20, "Q4_1 block must be 20 bytes");
+
+inline float dot_q4_1_row_scalar(const RawBlockQ4_1* blocks, const float* x, size_t num_blocks) noexcept {
+    double total = 0.0;
+    for (size_t b = 0; b < num_blocks; ++b) {
+        const float d = f16_bits_to_f32(blocks[b].d_f16);
+        const float m = f16_bits_to_f32(blocks[b].m_f16);
+        const float* xb = x + b * 32;
+        float qx = 0.0f;
+        float sx = 0.0f;
+        for (size_t i = 0; i < 16; ++i) {
+            const uint8_t byte = blocks[b].qs[i];
+            const float q0 = static_cast<float>(byte & 0x0fu);
+            const float q1 = static_cast<float>((byte >> 4) & 0x0fu);
+            qx += q0 * xb[i] + q1 * xb[i + 16];
+            sx += xb[i] + xb[i + 16];
+        }
+        total += static_cast<double>(d) * static_cast<double>(qx) +
+                 static_cast<double>(m) * static_cast<double>(sx);
+    }
+    return static_cast<float>(total);
+}
+
 } // namespace
 
 extern "C" {
@@ -475,6 +503,30 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_scalar(
         const auto* base = static_cast<const RawBlockQ4_0*>(w_q4);
         for (size_t r = 0; r < out_rows; ++r) {
             out[r] = dot_q4_row_scalar(base + r * blocks_per_row, x, blocks_per_row);
+        }
+        return JXVGPU_STATUS_OK;
+    } catch (...) {
+        return JXVGPU_STATUS_INTERNAL_ERROR;
+    }
+}
+
+jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_scalar(
+    const void* w_q4,
+    const float* x,
+    float* out,
+    size_t out_rows,
+    size_t blocks_per_row
+) {
+    if (out_rows == 0) {
+        return JXVGPU_STATUS_OK;
+    }
+    if (w_q4 == nullptr || x == nullptr || out == nullptr) {
+        return JXVGPU_STATUS_INVALID_ARG;
+    }
+    try {
+        const auto* base = static_cast<const RawBlockQ4_1*>(w_q4);
+        for (size_t r = 0; r < out_rows; ++r) {
+            out[r] = dot_q4_1_row_scalar(base + r * blocks_per_row, x, blocks_per_row);
         }
         return JXVGPU_STATUS_OK;
     } catch (...) {

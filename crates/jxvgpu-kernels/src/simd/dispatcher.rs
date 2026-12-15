@@ -327,6 +327,22 @@ impl SimdDispatcher {
         }
     }
 
+    /// Dispatches multi-row GGML `Q4_1` matrix-vector multiply (`w = d * q + m`).
+    pub fn dispatch_matvec_q4_1_f32(
+        &self,
+        w_q4_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+    ) -> JxResult<()> {
+        match self.selected_isa {
+            SimdTier::Neon if dotprod_available() => {
+                CppKernelBridge::matvec_q4_1_f32_dotprod(w_q4_bytes, x, out)
+            }
+            SimdTier::Neon => CppKernelBridge::matvec_q4_1_f32_neon(w_q4_bytes, x, out),
+            _ => CppKernelBridge::matvec_q4_1_f32_scalar(w_q4_bytes, x, out),
+        }
+    }
+
     /// Multi-token Q4_0 matmul with a strided output view (`out[s * out_stride + o]`).
     ///
     /// Uses the SDOT kernel, which loads each weight block once for four tokens, when the host

@@ -30,6 +30,7 @@ pub enum WeightFormat {
     BF16,
     Q8_0,
     Q4_0,
+    Q4_1,
     Q6K,
 }
 
@@ -41,6 +42,7 @@ impl WeightFormat {
             GgmlType::BF16 => WeightFormat::BF16,
             GgmlType::Q8_0 => WeightFormat::Q8_0,
             GgmlType::Q4_0 => WeightFormat::Q4_0,
+            GgmlType::Q4_1 => WeightFormat::Q4_1,
             GgmlType::Q6K => WeightFormat::Q6K,
         }
     }
@@ -48,7 +50,7 @@ impl WeightFormat {
     pub fn block_elements(self) -> usize {
         match self {
             WeightFormat::F32 | WeightFormat::F16 | WeightFormat::BF16 => 1,
-            WeightFormat::Q8_0 | WeightFormat::Q4_0 => 32,
+            WeightFormat::Q8_0 | WeightFormat::Q4_0 | WeightFormat::Q4_1 => 32,
             WeightFormat::Q6K => QK_K,
         }
     }
@@ -59,6 +61,7 @@ impl WeightFormat {
             WeightFormat::F16 | WeightFormat::BF16 => 2,
             WeightFormat::Q8_0 => 34,
             WeightFormat::Q4_0 => 18,
+            WeightFormat::Q4_1 => 20,
             WeightFormat::Q6K => 210,
         }
     }
@@ -72,6 +75,7 @@ impl std::fmt::Display for WeightFormat {
             WeightFormat::BF16 => f.write_str("BF16"),
             WeightFormat::Q8_0 => f.write_str("Q8_0"),
             WeightFormat::Q4_0 => f.write_str("Q4_0"),
+            WeightFormat::Q4_1 => f.write_str("Q4_1"),
             WeightFormat::Q6K => f.write_str("Q6_K"),
         }
     }
@@ -123,6 +127,36 @@ pub struct BlockQ4_0 {
 }
 
 const _: () = assert!(std::mem::size_of::<BlockQ4_0>() == 18);
+
+/// GGML-compatible `Q4_1` block: 32 weights packed 2 per byte (`0..15`, unsigned) with an
+/// `f16` scale and an `f16` minimum offset: `w = d * q + m` (20 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockQ4_1 {
+    pub d_f16: u16,
+    pub m_f16: u16,
+    pub qs: [u8; QK4_0 / 2],
+}
+
+const _: () = assert!(std::mem::size_of::<BlockQ4_1>() == 20);
+
+impl BlockQ4_1 {
+    #[inline]
+    pub fn dot_f32(&self, x: &[f32; QK4_0]) -> f32 {
+        let d = f16_to_f32(self.d_f16);
+        let m = f16_to_f32(self.m_f16);
+        let mut sum_qx = 0.0f32;
+        let mut sum_x = 0.0f32;
+        for i in 0..(QK4_0 / 2) {
+            let byte = self.qs[i];
+            let q0 = (byte & 0x0f) as f32;
+            let q1 = (byte >> 4) as f32;
+            sum_qx += q0 * x[i] + q1 * x[i + QK4_0 / 2];
+            sum_x += x[i] + x[i + QK4_0 / 2];
+        }
+        d * sum_qx + m * sum_x
+    }
+}
 
 impl BlockQ4_0 {
     pub fn quantize_block(src: &[f32; QK4_0]) -> Self {
@@ -339,6 +373,10 @@ impl QuantizedWeightMatrix {
                     _mem_guard: None,
                 })
             }
+            WeightFormat::Q4_1 => Err(JxError::Unsupported(
+                "programmatic Q4_1 quantization is not supported; load Q4_1 tensors directly from GGUF"
+                    .into(),
+            )),
             WeightFormat::Q6K => Err(JxError::Unsupported(
                 "programmatic Q6_K quantization is not supported; load Q6_K tensors directly from GGUF"
                     .into(),
@@ -505,6 +543,7 @@ fn matvec_weight_chunk(
         }
         WeightFormat::Q8_0 => dispatcher.dispatch_matvec_q8_0_f32(w_chunk, x, out),
         WeightFormat::Q4_0 => dispatcher.dispatch_matvec_q4_0_f32(w_chunk, x, out),
+        WeightFormat::Q4_1 => dispatcher.dispatch_matvec_q4_1_f32(w_chunk, x, out),
         WeightFormat::BF16 | WeightFormat::Q6K => {
             for (o, dst) in out.iter_mut().enumerate() {
                 let w_row = &w_chunk[o * row_bytes..(o + 1) * row_bytes];
@@ -556,7 +595,22 @@ fn dot_weight_row(
         }
         WeightFormat::Q8_0 => dispatcher.dispatch_dot_q8_0_f32(w_row, x),
         WeightFormat::Q4_0 => dispatcher.dispatch_dot_q4_0_f32(w_row, x),
-        WeightFormat::Q6K => Ok(dot_q6_k_f32(w_row, x)),
+        WeightFormat::Q4_1 => {
+            let mut acc = 0.0f64;
+            for (b, blk) in w_row.chunks_exact(20).enumerate() {
+                let xb: &[f32; QK4_0] = x[b * QK4_0..(b + 1) * QK4_0]
+                    .try_into()
+                    .map_err(|_| JxError::InvalidArgument("Q4_1: bad x length".into()))?;
+                let blk = BlockQ4_1 {
+                    d_f16: u16::from_le_bytes([blk[0], blk[1]]),
+                    m_f16: u16::from_le_bytes([blk[2], blk[3]]),
+                    qs: blk[4..20].try_into().expect("16 nibble bytes"),
+                };
+                acc += blk.dot_f32(xb) as f64;
+            }
+            Ok(acc as f32)
+        }
+        WeightFormat::Q6K => Ok(dot_q6_k_f32(w_row, x, dispatcher)),
     }
 }
 
@@ -600,6 +654,18 @@ pub(crate) fn dequantize_row_bytes(fmt: WeightFormat, row: &[u8], dst: &mut [f32
                 }
             }
         }
+        WeightFormat::Q4_1 => {
+            for (b, blk) in row.chunks_exact(20).enumerate() {
+                let d = f16_to_f32(u16::from_le_bytes([blk[0], blk[1]]));
+                let m = f16_to_f32(u16::from_le_bytes([blk[2], blk[3]]));
+                let out = &mut dst[b * 32..(b + 1) * 32];
+                for i in 0..16 {
+                    let byte = blk[4 + i];
+                    out[i] = ((byte & 0x0f) as f32) * d + m;
+                    out[i + 16] = ((byte >> 4) as f32) * d + m;
+                }
+            }
+        }
         WeightFormat::Q6K => {
             for (b, blk) in row.chunks_exact(210).enumerate() {
                 dequantize_block_q6_k(blk, &mut dst[b * QK_K..(b + 1) * QK_K]);
@@ -638,17 +704,24 @@ fn dequantize_block_q6_k(blk: &[u8], dst: &mut [f32]) {
     }
 }
 
-fn dot_q6_k_f32(row: &[u8], x: &[f32]) -> f32 {
+fn dot_q6_k_f32(row: &[u8], x: &[f32], dispatcher: &SimdDispatcher) -> f32 {
     let mut tmp = [0.0f32; QK_K];
     let mut total = 0.0f64;
     for (b, blk) in row.chunks_exact(210).enumerate() {
         dequantize_block_q6_k(blk, &mut tmp);
         let xb = &x[b * QK_K..(b + 1) * QK_K];
-        let mut part = 0.0f32;
-        for i in 0..QK_K {
-            part += tmp[i] * xb[i];
+        // The dequantized block is a plain f32 vector, so reuse the SIMD dot instead of a
+        // scalar loop (Q6_K is often the output/LM-head tensor, where this dominates).
+        match dispatcher.dispatch_dot(xb, &tmp) {
+            Ok(v) => total += v as f64,
+            Err(_) => {
+                let mut part = 0.0f32;
+                for i in 0..QK_K {
+                    part += tmp[i] * xb[i];
+                }
+                total += part as f64;
+            }
         }
-        total += part as f64;
     }
     total as f32
 }
