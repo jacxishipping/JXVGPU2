@@ -147,7 +147,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ---
 
 ### RW-05 - Clean-checkout Windows + Linux validation
-**Priority:** P0 **Status:** PARTIAL - a clean clone of the release commit passes the full Linux-side suite (fmt, clippy -D warnings, 60 tests, standalone C++ ABI test, C++ SDK test, Python SDK test, CLI doctor and distributed mTLS self-test) on aarch64 Linux; the Windows half still requires a Windows runner. **Audit:** -
+**Priority:** P0 **Status:** PARTIAL - a clean clone of the release commit passes the full Linux-side suite (fmt, clippy -D warnings, 60 tests, standalone C++ ABI test, C++ SDK test, Python SDK test, CLI doctor and distributed mTLS self-test) on aarch64 Linux. The Windows half is now **compile-verified**: the whole workspace cross-checks for `x86_64-pc-windows-gnu` with zig as the C/C++ driver (`cargo check --workspace --target x86_64-pc-windows-gnu`), which also caught and fixed an unguarded NEON helper. Runtime validation on Windows still requires a Windows runner. **Audit:** -
 
 **Goal.** Rule out hidden dependencies on local build directories, `.venv`, or stale artifacts.
 
