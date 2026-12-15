@@ -239,7 +239,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ---
 
 ### RW-10 - SDK breadth: tensor objects and AI inference
-**Priority:** P1 **Status:** PARTIAL - tensor object handles (create/destroy/inspect/read/matmul/softmax/gelu/sum) and end-to-end GGUF inference are now exposed in the C ABI, C++20 RAII SDK and Python SDK and covered by their tests; inference is validated on its error path only (no real GGUF model is available here) and the wheel packaging of the new surface has not been re-exercised. **Audit:** JXV-M08 (residual)
+**Priority:** P1 **Status:** PARTIAL - tensor object handles (create/destroy/inspect/read/matmul/softmax/gelu/sum) and end-to-end GGUF inference are exposed in the C ABI, C++20 RAII SDK and Python SDK and covered by their tests; the 0.1.0 wheel was rebuilt, installed and re-tested on aarch64 (Python SDK test passes from the installed wheel, not the source tree). Inference remains validated on its error path only in the bindings (the Rust-side end-to-end synthetic-GGUF test covers the engine). **Audit:** JXV-M08 (residual)
 
 **Goal.** The C11 ABI, C++20 RAII SDK, and Python SDK expose the documented SDK surface - not just primitive kernels.
 
@@ -341,7 +341,7 @@ The original audit found 7 Critical, 14 High, 10 Medium, and 5 Low items. Curren
 ---
 
 ### RW-16 - Dependency-aware command queue
-**Priority:** P2 **Status:** ACCEPTED for `v1.0.0` (backlog) **Audit:** -
+**Priority:** P2 **Status:** CLOSED - `CommandQueue::enqueue_with_dependencies` tracks per-buffer read/write hazards and orders only conflicting commands; every `VirtualCommandQueue::execute` kernel now passes its real buffer ids. Covered by `dependent_commands_are_ordered_but_independent_ones_run_concurrently` (producer/consumer ordering plus an independent command completing while another buffer is blocked). **Audit:** -
 
 **Goal.** Remove the sharp edge that queued commands may execute concurrently and out of order.
 
