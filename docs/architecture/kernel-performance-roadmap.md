@@ -17,6 +17,21 @@ container host described in `PERFORMANCE.md` §8.
 | Matmul 512³, 16T | 167-226 GFLOP/s | - |
 | 3B effective weight streaming | ~80-90 GB/s | `llama.cpp` ~180 GB/s |
 
+Microbenchmark (`cpp/bench/kernel_microbench.cpp`, 50.6 MiB Q4_0 weights, 3072 output rows x 3072 in):
+
+| Threads | Kernel GFLOP/s | Kernel GB/s | Streaming ceiling GB/s |
+| --- | --- | --- | --- |
+| 1 | 31.9 | 9.0 | 29.2 |
+| 2 | 62.3 | 17.5 | 57.7 |
+| 4 | 121.3 | 34.1 | 112.3 |
+| 8 | 217.5 | 61.2 | 155.5 |
+| 16 | 310.4 | 87.3 | 154.5 |
+
+The kernel reaches 56% of the pure-streaming ceiling at 16 threads, so it is instruction-bound
+rather than memory-bound: reducing work per weight byte still pays. The host's ceiling
+(~155 GB/s) matches `llama.cpp`'s effective bandwidth, which confirms the end-to-end gap is
+about how much of the ceiling the runtime extracts.
+
 Per-token attribution on 3B Q8_0 at 8T (`JXVGPU_STAGE_TIMERS=1`, 43.4 ms total): FFN 27.0 ms,
 qkv 7.7 ms, LM head 4.7 ms, output projection 3.8 ms, attention 0.5 ms.
 
@@ -40,7 +55,9 @@ Conclusion: the gap is not addressable by local tweaks inside the current kernel
 
 ## 4. Milestones
 
-### M0 - Measurement harness (small)
+### M0 - Measurement harness (small) - DONE
+Standalone harness shipped as `cpp/bench/kernel_microbench.cpp` (parity check against the scalar
+kernel, kernel GFLOP/s and GB/s, and a pure-streaming bandwidth ceiling, 1-16 threads).
 - Standalone C++ microbenchmark for the matvec kernels (no Rust, no model): synthetic
   `[rows, in_cols]` Q4_0/Q8_0 weights, 1 to 16 threads, reports GFLOP/s and effective GB/s.
 - A pure-streaming reference kernel (read every weight byte, sum) to establish the *pattern's*
@@ -51,7 +68,9 @@ Conclusion: the gap is not addressable by local tweaks inside the current kernel
   run-to-run variance recorded (3B end-to-end varies 22-30 tok/s on this shared host, so
   microbenchmarks with tight variance are required for small deltas).
 
-### M1 - Establish the ceiling (small)
+### M1 - Establish the ceiling (small) - DONE
+The ceiling table above is the result: ~155 GB/s at 8-16 threads, kernel at 56% of it, so the
+next step is instruction-count reduction (M2), not memory-level parallelism.
 - Measure the streaming ceiling for 1, 2, 4, 8, 16 interleaved row streams per thread and for
   1-16 threads.
 - Decide from data whether the next step is kernel instruction count (if the kernel is well

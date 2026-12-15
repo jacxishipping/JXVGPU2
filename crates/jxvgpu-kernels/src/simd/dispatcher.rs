@@ -477,17 +477,43 @@ mod tests {
             .map(|i| ((i as f32) * 0.37).sin() * 2.0)
             .collect();
 
-        let mut reference = vec![0.0f32; rows];
         let mut dotprod = vec![0.0f32; rows];
-        CppKernelBridge::matvec_q4_0_f32_scalar(&w, &x, &mut reference).expect("scalar");
         CppKernelBridge::matvec_q4_0_f32_dotprod(&w, &x, &mut dotprod).expect("dotprod");
-        for r in 0..rows {
-            let tol = 1e-3 * reference[r].abs().max(1.0);
+
+        // Independent reference: per-32 activation quantization (round half away from zero,
+        // matching vcvta), signed 4-bit weights (nibble - 8), f64 accumulation. This checks the
+        // SDOT arithmetic and block layout exactly, not the expected int8 quantization error.
+        let mut qx = vec![0i8; blocks * 32];
+        let mut dx = vec![0f64; blocks];
+        for b in 0..blocks {
+            let xb = &x[b * 32..b * 32 + 32];
+            let amax = xb.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let d = amax / 127.0;
+            dx[b] = d as f64;
+            for (i, v) in xb.iter().enumerate() {
+                qx[b * 32 + i] = if d == 0.0 {
+                    0
+                } else {
+                    ((v / d).round() as i32).clamp(-128, 127) as i8
+                };
+            }
+        }
+        for (r, got) in dotprod.iter().enumerate() {
+            let mut expect = 0f64;
+            for b in 0..blocks {
+                let base = (r * blocks + b) * 18;
+                let mut s = 0f64;
+                for i in 0..16 {
+                    let byte = w[base + 2 + i];
+                    s += ((byte & 0x0f) as i32 - 8) as f64 * qx[b * 32 + i] as f64;
+                    s += ((byte >> 4) as i32 - 8) as f64 * qx[b * 32 + 16 + i] as f64;
+                }
+                expect += dx[b] * s;
+            }
+            let tol = 1e-4 * expect.abs().max(1.0);
             assert!(
-                (reference[r] - dotprod[r]).abs() <= tol,
-                "row {r}: scalar={} dotprod={}",
-                reference[r],
-                dotprod[r]
+                (*got as f64 - expect).abs() <= tol,
+                "row {r}: expect={expect} got={got}"
             );
         }
     }

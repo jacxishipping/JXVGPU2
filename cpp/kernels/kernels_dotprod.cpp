@@ -144,19 +144,12 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
     if (w_q4 == nullptr || x == nullptr || out == nullptr) return JXVGPU_STATUS_INVALID_ARG;
     const auto* base = static_cast<const RawBlockQ4_0*>(w_q4);
     static thread_local std::vector<int8_t> q1;
-    static thread_local std::vector<int8_t> q2;
     static thread_local std::vector<float> d1;
-    static thread_local std::vector<float> d2;
     static thread_local std::vector<float> s1;
-    static thread_local std::vector<float> s2;
     q1.resize(blocks_per_row * 32);
-    q2.resize(blocks_per_row * 32);
     d1.resize(blocks_per_row);
-    d2.resize(blocks_per_row);
     s1.resize(blocks_per_row);
-    s2.assign(blocks_per_row * 2, 0.0f);
     quantize_primary(x, blocks_per_row, q1.data(), d1.data(), s1.data());
-    quantize_residual(x, blocks_per_row, q1.data(), d1.data(), q2.data(), d2.data(), s2.data());
     const int8x16_t eight = vdupq_n_s8(8);
     const uint8x16_t mask_lo = vdupq_n_u8(0x0f);
     auto row_dot = [&](const RawBlockQ4_0* row) -> float {
@@ -170,12 +163,8 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
             const int32x4_t p_both = vdotq_s32(
                 vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q1.data() + b * 32)), hi,
                 vld1q_s8(q1.data() + b * 32 + 16));
-            const int32x4_t q_both = vdotq_s32(
-                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q2.data() + b * 32)), hi,
-                vld1q_s8(q2.data() + b * 32 + 16));
             const float dw = f16_to_f32(row[b].d_f16);
             acc = vfmaq_f32(acc, vcvtq_f32_s32(p_both), vdupq_n_f32(dw * d1[b]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_both), vdupq_n_f32(dw * d2[b]));
         }
         return vaddvq_f32(acc);
     };
@@ -189,10 +178,8 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
         float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
                              vdupq_n_f32(0.0f)};
         for (size_t b = 0; b < blocks_per_row; ++b) {
-            const int8x16_t x1a = vld1q_s8(q1.data() + b * 32);
-            const int8x16_t x1b = vld1q_s8(q1.data() + b * 32 + 16);
-            const int8x16_t x2a = vld1q_s8(q2.data() + b * 32);
-            const int8x16_t x2b = vld1q_s8(q2.data() + b * 32 + 16);
+            const int8x16_t xa = vld1q_s8(q1.data() + b * 32);
+            const int8x16_t xb = vld1q_s8(q1.data() + b * 32 + 16);
 #pragma clang loop unroll(full)
             for (int i = 0; i < 4; ++i) {
                 const uint8x16_t packed = vld1q_u8(rows[i][b].qs);
@@ -202,11 +189,8 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
                     vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
                 const float dw = f16_to_f32(rows[i][b].d_f16);
                 const int32x4_t p_both =
-                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo, x1a), hi, x1b);
-                const int32x4_t q_both =
-                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo, x2a), hi, x2b);
+                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo, xa), hi, xb);
                 acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(p_both), vdupq_n_f32(dw * d1[b]));
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(q_both), vdupq_n_f32(dw * d2[b]));
             }
         }
         for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
@@ -288,23 +272,12 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q4_0_f32_dotprod(
     const size_t bpr = in_cols / 32;
     const auto* base = static_cast<const RawBlockQ4_0*>(w_q4);
     static thread_local std::vector<int8_t> q1;
-    static thread_local std::vector<int8_t> q2;
     static thread_local std::vector<float> d1;
-    static thread_local std::vector<float> d2;
-    static thread_local std::vector<float> s1;
-    static thread_local std::vector<float> s2;
     q1.resize(seq_len * in_cols);
-    q2.resize(seq_len * in_cols);
     d1.resize(seq_len * bpr);
-    d2.resize(seq_len * bpr);
-    s1.resize(seq_len * bpr);
-    s2.assign(seq_len * bpr * 2, 0.0f);
     for (size_t s = 0; s < seq_len; ++s) {
         quantize_primary(x + s * in_cols, bpr, q1.data() + s * in_cols,
-                         d1.data() + s * bpr, s1.data() + s * bpr);
-        quantize_residual(x + s * in_cols, bpr, q1.data() + s * in_cols,
-                          d1.data() + s * bpr, q2.data() + s * in_cols,
-                          d2.data() + s * bpr, s2.data() + s * bpr * 2);
+                         d1.data() + s * bpr, nullptr);
     }
     const int8x16_t eight = vdupq_n_s8(8);
     const uint8x16_t mask_lo = vdupq_n_u8(0x0f);
@@ -322,22 +295,17 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q4_0_f32_dotprod(
                     vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
                 const float dw = f16_to_f32(row[b].d_f16);
 #pragma clang loop unroll(full)
-                for (int t = 0; t < 4; ++t) {
-                    const size_t st = s + static_cast<size_t>(t);
+                for (int tt = 0; tt < 4; ++tt) {
+                    const size_t st = s + static_cast<size_t>(tt);
                     const int8_t* qt = q1.data() + st * in_cols + b * 32;
-                    const int8_t* rt = q2.data() + st * in_cols + b * 32;
                     const int32x4_t p_both = vdotq_s32(
                         vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(qt)), hi, vld1q_s8(qt + 16));
-                    const int32x4_t r_both = vdotq_s32(
-                        vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(rt)), hi, vld1q_s8(rt + 16));
-                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(p_both),
-                                      vdupq_n_f32(dw * d1[st * bpr + b]));
-                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(r_both),
-                                      vdupq_n_f32(dw * d2[st * bpr + b]));
+                    acc[tt] = vfmaq_f32(acc[tt], vcvtq_f32_s32(p_both),
+                                       vdupq_n_f32(dw * d1[st * bpr + b]));
                 }
             }
-            for (int t = 0; t < 4; ++t) {
-                out[(s + static_cast<size_t>(t)) * out_stride + r] = vaddvq_f32(acc[t]);
+            for (int tt = 0; tt < 4; ++tt) {
+                out[(s + static_cast<size_t>(tt)) * out_stride + r] = vaddvq_f32(acc[tt]);
             }
         }
         // Tail tokens fall back to the single-token kernel for this row.
@@ -353,7 +321,6 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q4_0_f32_dotprod(
     return JXVGPU_STATUS_UNSUPPORTED_ISA;
 #endif
 }
-
 
 jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_dotprod(
     const void* w_q4, const float* x, float* out, size_t out_rows, size_t blocks_per_row) {

@@ -227,7 +227,7 @@ After §10 the remaining gap was per-thread kernel efficiency: on `stories15M` Q
 
 **What was implemented.**
 - `cpp/kernels/kernels_dotprod.cpp`, compiled as its own translation unit with `-mcpu=generic+dotprod` on aarch64 (other targets get `UNSUPPORTED_ISA` stubs), with `vdotq_s32` kernels for Q4_0 and Q8_0 weights.
-- Activation quantization once per matvec call (reused across all output rows): a primary int8 term with one scale per 16 elements, plus - for Q4_0 - a residual int8 term per 32-element block (`x ~= d1*q1 + d2*q2`). The residual costs two extra SDOT per block and brings the activation error to ~1e-4 relative.
+- Activation quantization once per matvec call (reused across all output rows), with one int8 scale per 32-element block. The Q4_0 path initially carried a second residual int8 term to keep greedy parity; once the primary scale was aligned to 32 elements, the single term matched `llama.cpp` exactly on 8 prompt/model combinations, so the residual was removed from Q4_0 (Q4_1 keeps it, since its `m` offset needs the extra term).
 - Runtime dispatch in `SimdDispatcher` via `is_aarch64_feature_detected!("dotprod")`, falling back to the existing NEON kernels. The dot-product TU is only called after that check.
 
 **Measured (`stories15M` Q4_0, 256 tokens, decode tok/s):**
@@ -237,7 +237,7 @@ After §10 the remaining gap was per-thread kernel efficiency: on `stories15M` Q
 | 1 | 397-400 | **690-700** |
 | 16 | 692 (post-§10) | **1005-1019** |
 
-Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15M` Q4_0 and Q8_0, so the residual quantization was sufficient to keep token-exact output.
+Greedy parity against `llama.cpp` b13269 is exact (48/48) for both `stories15M` Q4_0 and Q8_0, and was additionally checked without the residual across four prompts x two quants before removing it.
 
 **Multi-row blocking.** The SDOT matvec kernels now process four output rows together, sharing one activation load per weight block and interleaving four independent accumulator chains. `stories15M` Q4_0 decode at 1 thread rose from ~700 to ~895 tok/s (parity unchanged). Eight-row blocking was measured at ~700 tok/s (register pressure/spills) and reverted; four is the sweet spot on this target.
 
