@@ -202,4 +202,84 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q8_0_f32_dotprod(
 #endif
 }
 
+/// Multi-token Q4_0 matmul: `out[s * out_stride + o] = dot(w_row o, x_row s)`.
+///
+/// Each weight block is loaded once and reused across four tokens, which is the prefill win:
+/// a GEMV-per-token loop re-reads the whole weight matrix for every prompt token.
+jxvgpu_status_t jxvgpu_kernel_matmul_q4_0_f32_dotprod(
+    const void* w_q4, const float* x, float* out, size_t out_rows, size_t in_cols,
+    size_t seq_len, size_t out_stride) {
+#if JXVGPU_HAS_DOTPROD_TU
+    if (out_rows == 0 || seq_len == 0) return JXVGPU_STATUS_OK;
+    if (w_q4 == nullptr || x == nullptr || out == nullptr) return JXVGPU_STATUS_INVALID_ARG;
+    if (in_cols % 32 != 0) return JXVGPU_STATUS_INVALID_ARG;
+    const size_t bpr = in_cols / 32;
+    const auto* base = static_cast<const RawBlockQ4_0*>(w_q4);
+    static thread_local std::vector<int8_t> q1;
+    static thread_local std::vector<int8_t> q2;
+    static thread_local std::vector<float> d1;
+    static thread_local std::vector<float> d2;
+    q1.resize(seq_len * in_cols);
+    q2.resize(seq_len * in_cols);
+    d1.resize(seq_len * bpr * 2);
+    d2.resize(seq_len * bpr);
+    for (size_t s = 0; s < seq_len; ++s) {
+        quantize_primary(x + s * in_cols, bpr * 2, q1.data() + s * in_cols,
+                         d1.data() + s * bpr * 2);
+        quantize_residual(x + s * in_cols, bpr, q1.data() + s * in_cols,
+                          d1.data() + s * bpr * 2, q2.data() + s * in_cols,
+                          d2.data() + s * bpr);
+    }
+    const int8x16_t eight = vdupq_n_s8(8);
+    const uint8x16_t mask_lo = vdupq_n_u8(0x0f);
+    for (size_t r = 0; r < out_rows; ++r) {
+        const RawBlockQ4_0* row = base + r * bpr;
+        size_t s = 0;
+        for (; s + 4 <= seq_len; s += 4) {
+            float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
+                                 vdupq_n_f32(0.0f), vdupq_n_f32(0.0f)};
+            for (size_t b = 0; b < bpr; ++b) {
+                const uint8x16_t packed = vld1q_u8(row[b].qs);
+                const int8x16_t lo =
+                    vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed, mask_lo)), eight);
+                const int8x16_t hi =
+                    vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
+                const float dw = f16_to_f32(row[b].d_f16);
+#pragma clang loop unroll(full)
+                for (int t = 0; t < 4; ++t) {
+                    const size_t st = s + static_cast<size_t>(t);
+                    const int8_t* qt = q1.data() + st * in_cols + b * 32;
+                    const int8_t* rt = q2.data() + st * in_cols + b * 32;
+                    const int32x4_t p_lo = vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(qt));
+                    const int32x4_t p_hi = vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(qt + 16));
+                    const int32x4_t r_lo = vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(rt));
+                    const int32x4_t r_hi = vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(rt + 16));
+                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(p_lo),
+                                      vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2]));
+                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(p_hi),
+                                      vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2 + 1]));
+                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(r_lo),
+                                      vdupq_n_f32(dw * d2[st * bpr + b]));
+                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(r_hi),
+                                      vdupq_n_f32(dw * d2[st * bpr + b]));
+                }
+            }
+            for (int t = 0; t < 4; ++t) {
+                out[(s + static_cast<size_t>(t)) * out_stride + r] = vaddvq_f32(acc[t]);
+            }
+        }
+        // Tail tokens fall back to the single-token kernel for this row.
+        for (; s < seq_len; ++s) {
+            jxvgpu_kernel_matvec_q4_0_f32_dotprod(row, x + s * in_cols,
+                                                 &out[s * out_stride + r], 1, bpr);
+        }
+    }
+    return JXVGPU_STATUS_OK;
+#else
+    (void)w_q4; (void)x; (void)out; (void)out_rows; (void)in_cols; (void)seq_len;
+    (void)out_stride;
+    return JXVGPU_STATUS_UNSUPPORTED_ISA;
+#endif
+}
+
 } // extern "C"

@@ -413,6 +413,15 @@ extern "C" {
         out_rows: usize,
         blocks_per_row: usize,
     ) -> i32;
+    fn jxvgpu_kernel_matmul_q4_0_f32_dotprod(
+        w_q4: *const core::ffi::c_void,
+        x: *const f32,
+        out: *mut f32,
+        out_rows: usize,
+        in_cols: usize,
+        seq_len: usize,
+        out_stride: usize,
+    ) -> i32;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1628,6 +1637,57 @@ impl CppKernelBridge {
             )
         };
         map_status(st, "jxvgpu_kernel_matvec_q4_0_f32_dotprod")
+    }
+
+    /// Multi-token Q4_0 matmul: `out[s * out_stride + o] = dot(w_row o, x_row s)`.
+    ///
+    /// `out` is a strided view: `seq_len` token rows of `out_rows` values each, `out_stride`
+    /// floats apart. Requires `x.len() == seq_len * in_cols`.
+    pub fn matmul_q4_0_f32_dotprod(
+        w_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        out_rows: usize,
+        out_stride: usize,
+        seq_len: usize,
+    ) -> JxResult<()> {
+        Self::ensure_neon()?;
+        const NAME: &str = "matmul_q4_0_f32_dotprod";
+        if seq_len == 0 {
+            return Err(JxError::InvalidArgument(format!(
+                "{NAME}: seq_len must be greater than zero"
+            )));
+        }
+        if !x.len().is_multiple_of(seq_len) {
+            return Err(JxError::InvalidArgument(format!(
+                "{NAME}: x length ({}) is not seq_len ({seq_len}) times in_cols",
+                x.len()
+            )));
+        }
+        let in_cols = x.len() / seq_len;
+        let _ = Self::check_matvec_quant(w_bytes.len(), in_cols, out_rows, 18, NAME)?;
+        let needed = (seq_len - 1)
+            .checked_mul(out_stride)
+            .and_then(|v| v.checked_add(out_rows))
+            .ok_or_else(|| JxError::InvalidArgument(format!("{NAME}: output size overflow")))?;
+        if out_stride < out_rows || out.len() < needed {
+            return Err(JxError::InvalidArgument(format!(
+                "{NAME}: output view too small (len {}, stride {out_stride}, rows {out_rows}, tokens {seq_len})",
+                out.len()
+            )));
+        }
+        let st = unsafe {
+            jxvgpu_kernel_matmul_q4_0_f32_dotprod(
+                w_bytes.as_ptr() as *const core::ffi::c_void,
+                x.as_ptr(),
+                out.as_mut_ptr(),
+                out_rows,
+                in_cols,
+                seq_len,
+                out_stride,
+            )
+        };
+        map_status(st, "jxvgpu_kernel_matmul_q4_0_f32_dotprod")
     }
 
     fn check_matvec_dense(

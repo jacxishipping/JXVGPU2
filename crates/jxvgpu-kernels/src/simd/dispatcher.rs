@@ -326,6 +326,37 @@ impl SimdDispatcher {
             _ => CppKernelBridge::matvec_q4_0_f32_scalar(w_q4_bytes, x, out),
         }
     }
+
+    /// Multi-token Q4_0 matmul with a strided output view (`out[s * out_stride + o]`).
+    ///
+    /// Uses the SDOT kernel, which loads each weight block once for four tokens, when the host
+    /// supports dot products; otherwise falls back to one GEMV per token.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_matmul_q4_0_f32_multi(
+        &self,
+        w_q4_bytes: &[u8],
+        x: &[f32],
+        out: &mut [f32],
+        out_rows: usize,
+        out_stride: usize,
+        seq_len: usize,
+    ) -> JxResult<()> {
+        if seq_len == 0 {
+            return Ok(());
+        }
+        if dotprod_available() && matches!(self.selected_isa, SimdTier::Neon) {
+            return CppKernelBridge::matmul_q4_0_f32_dotprod(
+                w_q4_bytes, x, out, out_rows, out_stride, seq_len,
+            );
+        }
+        let in_cols = x.len() / seq_len;
+        for s in 0..seq_len {
+            let x_row = &x[s * in_cols..(s + 1) * in_cols];
+            let out_row = &mut out[s * out_stride..s * out_stride + out_rows];
+            self.dispatch_matvec_q4_0_f32(w_q4_bytes, x_row, out_row)?;
+        }
+        Ok(())
+    }
 }
 
 /// True when the host CPU implements ARMv8.2-A integer dot-product instructions.
@@ -450,6 +481,44 @@ mod tests {
                 (*got as f64 - expect).abs() <= tol,
                 "row {r}: expect={expect} got={got}"
             );
+        }
+    }
+
+    #[test]
+    fn multi_token_q4_0_matmul_matches_per_token_matvec() {
+        let rows = 16;
+        let blocks = 2;
+        let seq = 5;
+        let w = q4_weights(rows, blocks);
+        let x: Vec<f32> = (0..seq * blocks * 32)
+            .map(|i| ((i as f32) * 0.11).sin() * 1.5)
+            .collect();
+        let stride = rows + 3; // non-contiguous token rows exercise the strided view
+
+        let host = jxvgpu_core::detect_cpu_capabilities().expect("host capabilities");
+        let disp = SimdDispatcher::new(&host, None, 1);
+
+        let mut out = vec![f32::NAN; (seq - 1) * stride + rows];
+        disp.dispatch_matmul_q4_0_f32_multi(&w, &x, &mut out, rows, stride, seq)
+            .expect("multi-token matmul");
+
+        for s in 0..seq {
+            let mut expected = vec![0.0f32; rows];
+            disp.dispatch_matvec_q4_0_f32(
+                &w,
+                &x[s * blocks * 32..(s + 1) * blocks * 32],
+                &mut expected,
+            )
+            .expect("per-token matvec");
+            for r in 0..rows {
+                let got = out[s * stride + r];
+                let tol = 1e-3 * expected[r].abs().max(1.0);
+                assert!(
+                    (got - expected[r]).abs() <= tol,
+                    "token {s} row {r}: matvec={} gemm={got}",
+                    expected[r]
+                );
+            }
         }
     }
 }
