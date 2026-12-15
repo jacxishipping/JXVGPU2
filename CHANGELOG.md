@@ -14,7 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Q4_1` GGML tensor support (GGUF type 3, `w = d*q + m`) with scalar, NEON and SDOT matvec kernels, so community quants that mix `Q4_0`/`Q4_1`/`Q6_K` tensors load.
 - The `Q6_K` row dot now dispatches its multiply-add to the SIMD f32 kernel after dequantization, and a fused NEON `Q6_K` matvec unpacks the 6-bit weights and accumulates in registers (+70% decode on a mixed-quant 3B model versus the scalar Q6_K path).
 - Four-row blocking in the SDOT matvec kernels: output rows share each activation load and interleave independent accumulator chains (+28% 1-thread decode, parity unchanged).
-- One activation scale per 32-element block in the SDOT path, reducing the two dot halves with a single convert/scale/FMA (+13% more 1-thread decode, ~1015 tok/s on `stories15M` Q4_0, parity unchanged).
+- One activation scale per 32-element block in the SDOT path, reducing the two dot halves with a single convert/scale/FMA (+13% more 1-thread decode, parity unchanged).
+- Two-block unrolling in the four-row Q4_0 SDOT kernel: block b+1's loads overlap block b's arithmetic (+11% more 1-thread decode, ~1460 tok/s = 0.94x of `llama.cpp`, parity exact).
 - Four-row blocking in the F16 LM-head matvec and a NEON `silu_mul` kernel, plus `JXVGPU_STAGE_TIMERS` stage attribution (~1083 tok/s 1-thread decode on `stories15M` Q4_0, parity unchanged).
 - ARMv8.2-A SDOT quantized matvec kernels (`Q4_0`, `Q8_0`) in a `+dotprod` translation unit with runtime dispatch and NEON fallback. On aarch64 `stories15M` Q4_0 decode improved from ~400 to ~1200 tok/s at 1 thread, with output still 48/48 identical to `llama.cpp`.
 - Dropped the residual int8 activation term from the Q4_0 path: after the primary scale moved to 32-element blocks, single-term quantization matched `llama.cpp` exactly across 8 prompt/model combinations (+13% 1T decode, less code).

@@ -10,6 +10,7 @@
 
 #include "jxvgpu_kernels_abi.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -177,17 +178,49 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
             base + (r + 2) * blocks_per_row, base + (r + 3) * blocks_per_row};
         float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
                              vdupq_n_f32(0.0f)};
-        for (size_t b = 0; b < blocks_per_row; ++b) {
-            const int8x16_t xa = vld1q_s8(q1.data() + b * 32);
-            const int8x16_t xb = vld1q_s8(q1.data() + b * 32 + 16);
-            // One hardware conversion for all four weight scales instead of four scalar
-            // f16 decodes, scaled by the activation block scale once.
+        // Two blocks per iteration: the second block's loads overlap the first block's
+        // arithmetic, and each row gets two independent dot-product chains.
+        auto row_scales = [&](size_t b) {
             const uint16_t dvals[4] = {rows[0][b].d_f16, rows[1][b].d_f16, rows[2][b].d_f16,
                                       rows[3][b].d_f16};
             float sc[4];
             vst1q_f32(sc, vmulq_f32(
                              vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t*>(dvals))),
                              vdupq_n_f32(d1[b])));
+            return std::array<float, 4>{sc[0], sc[1], sc[2], sc[3]};
+        };
+        size_t b = 0;
+        for (; b + 2 <= blocks_per_row; b += 2) {
+            const int8x16_t xa0 = vld1q_s8(q1.data() + b * 32);
+            const int8x16_t xb0 = vld1q_s8(q1.data() + b * 32 + 16);
+            const int8x16_t xa1 = vld1q_s8(q1.data() + (b + 1) * 32);
+            const int8x16_t xb1 = vld1q_s8(q1.data() + (b + 1) * 32 + 16);
+            const auto sc0 = row_scales(b);
+            const auto sc1 = row_scales(b + 1);
+#pragma clang loop unroll(full)
+            for (int i = 0; i < 4; ++i) {
+                const uint8x16_t packed0 = vld1q_u8(rows[i][b].qs);
+                const int8x16_t lo0 =
+                    vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed0, mask_lo)), eight);
+                const int8x16_t hi0 =
+                    vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed0, 4)), eight);
+                const int32x4_t p0 =
+                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo0, xa0), hi0, xb0);
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(p0), vdupq_n_f32(sc0[i]));
+                const uint8x16_t packed1 = vld1q_u8(rows[i][b + 1].qs);
+                const int8x16_t lo1 =
+                    vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed1, mask_lo)), eight);
+                const int8x16_t hi1 =
+                    vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed1, 4)), eight);
+                const int32x4_t p1 =
+                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo1, xa1), hi1, xb1);
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(p1), vdupq_n_f32(sc1[i]));
+            }
+        }
+        for (; b < blocks_per_row; ++b) {
+            const int8x16_t xa = vld1q_s8(q1.data() + b * 32);
+            const int8x16_t xb = vld1q_s8(q1.data() + b * 32 + 16);
+            const auto sc = row_scales(b);
 #pragma clang loop unroll(full)
             for (int i = 0; i < 4; ++i) {
                 const uint8x16_t packed = vld1q_u8(rows[i][b].qs);
