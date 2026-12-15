@@ -487,17 +487,21 @@ jxvgpu_status_t jxvgpu_kernel_matvec_f16_f32_neon(const uint16_t* w_f16, const f
     try {
         for (size_t r = 0; r < out_rows; ++r) {
             const uint16_t* wr = w_f16 + r * in_cols;
-            float32x4_t acc = vdupq_n_f32(0.0f);
+            float32x4_t acc0 = vdupq_n_f32(0.0f);
+            float32x4_t acc1 = vdupq_n_f32(0.0f);
             size_t c = 0;
-            const size_t end4 = in_cols & ~static_cast<size_t>(3);
-            for (; c < end4; c += 4) {
-                float wv[4] = {
-                    f16_bits_to_f32_neon(wr[c]), f16_bits_to_f32_neon(wr[c + 1]),
-                    f16_bits_to_f32_neon(wr[c + 2]), f16_bits_to_f32_neon(wr[c + 3])
-                };
-                acc = vfmaq_f32(acc, vld1q_f32(wv), vld1q_f32(x + c));
+            const size_t end8 = in_cols & ~static_cast<size_t>(7);
+            // Hardware FP16->FP32 conversion with two accumulators (this kernel dominates
+            // LM-head cost, and the scalar bit conversion it replaced was the bottleneck).
+            for (; c < end8; c += 8) {
+                acc0 = vfmaq_f32(acc0, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(wr + c))), vld1q_f32(x + c));
+                acc1 = vfmaq_f32(acc1, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(wr + c + 4))), vld1q_f32(x + c + 4));
             }
-            float s = vaddvq_f32(acc);
+            acc0 = vaddq_f32(acc0, acc1);
+            for (; c + 4 <= in_cols; c += 4) {
+                acc0 = vfmaq_f32(acc0, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(wr + c))), vld1q_f32(x + c));
+            }
+            float s = vaddvq_f32(acc0);
             for (; c < in_cols; ++c) s += f16_bits_to_f32_neon(wr[c]) * x[c];
             out[r] = s;
         }
