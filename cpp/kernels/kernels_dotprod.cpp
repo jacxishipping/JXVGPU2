@@ -74,24 +74,24 @@ inline float f16_to_f32(uint16_t half) noexcept {
 }
 
 /// Quantizes `x` into 16-element blocks (one scale each) - the primary int8 term.
-void quantize_primary(const float* x, size_t blocks16, int8_t* q1, float* d1, float* s1) {
-    for (size_t b = 0; b < blocks16; ++b) {
-        const float* xb = x + b * 16;
+void quantize_primary(const float* x, size_t blocks32, int8_t* q1, float* d1, float* s1) {
+    for (size_t b = 0; b < blocks32; ++b) {
+        const float* xb = x + b * 32;
         float32x4_t amax = vdupq_n_f32(0.0f);
-        for (int i = 0; i < 16; i += 4) {
+        for (int i = 0; i < 32; i += 4) {
             amax = vmaxq_f32(amax, vabsq_f32(vld1q_f32(xb + i)));
         }
         const float d = vmaxvq_f32(amax) / 127.0f;
         d1[b] = d;
         const float32x4_t vinv = vdupq_n_f32(d == 0.0f ? 0.0f : 1.0f / d);
         int32x4_t isum = vdupq_n_s32(0);
-        for (int i = 0; i < 16; i += 8) {
+        for (int i = 0; i < 32; i += 8) {
             const int32x4_t r0 = vcvtaq_s32_f32(vmulq_f32(vld1q_f32(xb + i), vinv));
             const int32x4_t r1 = vcvtaq_s32_f32(vmulq_f32(vld1q_f32(xb + i + 4), vinv));
             const int16x8_t s = vcombine_s16(vqmovn_s32(r0), vqmovn_s32(r1));
             const int8x8_t q = vqmovn_s16(s);
             isum = vaddq_s32(isum, vpaddlq_s16(vmovl_s8(q)));
-            vst1_s8(q1 + b * 16 + i, q);
+            vst1_s8(q1 + b * 32 + i, q);
         }
         if (s1 != nullptr) s1[b] = static_cast<float>(vaddvq_s32(isum));
     }
@@ -106,7 +106,7 @@ void quantize_residual(const float* x, size_t blocks32, const int8_t* q1, const 
         const float* xb = x + b * 32;
         float res[32];
         for (int i = 0; i < 32; ++i) {
-            res[i] = xb[i] - d1[b * 2 + (i / 16)] * static_cast<float>(q1[b * 32 + i]);
+            res[i] = xb[i] - d1[b] * static_cast<float>(q1[b * 32 + i]);
         }
         float32x4_t amax = vdupq_n_f32(0.0f);
         for (int i = 0; i < 32; i += 4) {
@@ -151,11 +151,11 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
     static thread_local std::vector<float> s2;
     q1.resize(blocks_per_row * 32);
     q2.resize(blocks_per_row * 32);
-    d1.resize(blocks_per_row * 2);
+    d1.resize(blocks_per_row);
     d2.resize(blocks_per_row);
-    s1.resize(blocks_per_row * 2);
+    s1.resize(blocks_per_row);
     s2.assign(blocks_per_row * 2, 0.0f);
-    quantize_primary(x, blocks_per_row * 2, q1.data(), d1.data(), s1.data());
+    quantize_primary(x, blocks_per_row, q1.data(), d1.data(), s1.data());
     quantize_residual(x, blocks_per_row, q1.data(), d1.data(), q2.data(), d2.data(), s2.data());
     const int8x16_t eight = vdupq_n_s8(8);
     const uint8x16_t mask_lo = vdupq_n_u8(0x0f);
@@ -167,19 +167,15 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
                 vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed, mask_lo)), eight);
             const int8x16_t hi =
                 vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
-            const int32x4_t p_lo =
-                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q1.data() + b * 32));
-            const int32x4_t p_hi =
-                vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(q1.data() + b * 32 + 16));
-            const int32x4_t q_lo =
-                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q2.data() + b * 32));
-            const int32x4_t q_hi =
-                vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(q2.data() + b * 32 + 16));
+            const int32x4_t p_both = vdotq_s32(
+                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q1.data() + b * 32)), hi,
+                vld1q_s8(q1.data() + b * 32 + 16));
+            const int32x4_t q_both = vdotq_s32(
+                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q2.data() + b * 32)), hi,
+                vld1q_s8(q2.data() + b * 32 + 16));
             const float dw = f16_to_f32(row[b].d_f16);
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(p_lo), vdupq_n_f32(dw * d1[b * 2]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(p_hi), vdupq_n_f32(dw * d1[b * 2 + 1]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_lo), vdupq_n_f32(dw * d2[b]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_hi), vdupq_n_f32(dw * d2[b]));
+            acc = vfmaq_f32(acc, vcvtq_f32_s32(p_both), vdupq_n_f32(dw * d1[b]));
+            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_both), vdupq_n_f32(dw * d2[b]));
         }
         return vaddvq_f32(acc);
     };
@@ -205,14 +201,12 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_0_f32_dotprod(
                 const int8x16_t hi =
                     vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), eight);
                 const float dw = f16_to_f32(rows[i][b].d_f16);
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), lo, x1a)),
-                                  vdupq_n_f32(dw * d1[b * 2]));
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), hi, x1b)),
-                                  vdupq_n_f32(dw * d1[b * 2 + 1]));
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), lo, x2a)),
-                                  vdupq_n_f32(dw * d2[b]));
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), hi, x2b)),
-                                  vdupq_n_f32(dw * d2[b]));
+                const int32x4_t p_both =
+                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo, x1a), hi, x1b);
+                const int32x4_t q_both =
+                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), lo, x2a), hi, x2b);
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(p_both), vdupq_n_f32(dw * d1[b]));
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(q_both), vdupq_n_f32(dw * d2[b]));
             }
         }
         for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
@@ -235,19 +229,17 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q8_0_f32_dotprod(
     static thread_local std::vector<float> dx;
     static thread_local std::vector<float> sx;
     qx.resize(blocks_per_row * 32);
-    dx.resize(blocks_per_row * 2);
+    dx.resize(blocks_per_row);
     sx.resize(blocks_per_row * 2);
-    quantize_primary(x, blocks_per_row * 2, qx.data(), dx.data(), sx.data());
+    quantize_primary(x, blocks_per_row, qx.data(), dx.data(), sx.data());
     auto row_dot = [&](const RawBlockQ8_0* row) -> float {
         float32x4_t acc = vdupq_n_f32(0.0f);
         for (size_t b = 0; b < blocks_per_row; ++b) {
-            const int32x4_t s_lo = vdotq_s32(vdupq_n_s32(0), vld1q_s8(row[b].qs),
-                                             vld1q_s8(qx.data() + b * 32));
-            const int32x4_t s_hi = vdotq_s32(vdupq_n_s32(0), vld1q_s8(row[b].qs + 16),
-                                             vld1q_s8(qx.data() + b * 32 + 16));
+            const int32x4_t s_both = vdotq_s32(
+                vdotq_s32(vdupq_n_s32(0), vld1q_s8(row[b].qs), vld1q_s8(qx.data() + b * 32)),
+                vld1q_s8(row[b].qs + 16), vld1q_s8(qx.data() + b * 32 + 16));
             const float dw = f16_to_f32(row[b].d_f16);
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(s_lo), vdupq_n_f32(dw * dx[b * 2]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(s_hi), vdupq_n_f32(dw * dx[b * 2 + 1]));
+            acc = vfmaq_f32(acc, vcvtq_f32_s32(s_both), vdupq_n_f32(dw * dx[b]));
         }
         return vaddvq_f32(acc);
     };
@@ -267,10 +259,9 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q8_0_f32_dotprod(
                 const int8x16_t w_lo = vld1q_s8(rows[i][b].qs);
                 const int8x16_t w_hi = vld1q_s8(rows[i][b].qs + 16);
                 const float dw = f16_to_f32(rows[i][b].d_f16);
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), w_lo, xa)),
-                                  vdupq_n_f32(dw * dx[b * 2]));
-                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(vdotq_s32(vdupq_n_s32(0), w_hi, xb)),
-                                  vdupq_n_f32(dw * dx[b * 2 + 1]));
+                const int32x4_t s_both =
+                    vdotq_s32(vdotq_s32(vdupq_n_s32(0), w_lo, xa), w_hi, xb);
+                acc[i] = vfmaq_f32(acc[i], vcvtq_f32_s32(s_both), vdupq_n_f32(dw * dx[b]));
             }
         }
         for (int i = 0; i < 4; ++i) out[r + i] = vaddvq_f32(acc[i]);
@@ -304,15 +295,15 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q4_0_f32_dotprod(
     static thread_local std::vector<float> s2;
     q1.resize(seq_len * in_cols);
     q2.resize(seq_len * in_cols);
-    d1.resize(seq_len * bpr * 2);
+    d1.resize(seq_len * bpr);
     d2.resize(seq_len * bpr);
-    s1.resize(seq_len * bpr * 2);
+    s1.resize(seq_len * bpr);
     s2.assign(seq_len * bpr * 2, 0.0f);
     for (size_t s = 0; s < seq_len; ++s) {
-        quantize_primary(x + s * in_cols, bpr * 2, q1.data() + s * in_cols,
-                         d1.data() + s * bpr * 2, s1.data() + s * bpr * 2);
+        quantize_primary(x + s * in_cols, bpr, q1.data() + s * in_cols,
+                         d1.data() + s * bpr, s1.data() + s * bpr);
         quantize_residual(x + s * in_cols, bpr, q1.data() + s * in_cols,
-                          d1.data() + s * bpr * 2, q2.data() + s * in_cols,
+                          d1.data() + s * bpr, q2.data() + s * in_cols,
                           d2.data() + s * bpr, s2.data() + s * bpr * 2);
     }
     const int8x16_t eight = vdupq_n_s8(8);
@@ -335,17 +326,13 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q4_0_f32_dotprod(
                     const size_t st = s + static_cast<size_t>(t);
                     const int8_t* qt = q1.data() + st * in_cols + b * 32;
                     const int8_t* rt = q2.data() + st * in_cols + b * 32;
-                    const int32x4_t p_lo = vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(qt));
-                    const int32x4_t p_hi = vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(qt + 16));
-                    const int32x4_t r_lo = vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(rt));
-                    const int32x4_t r_hi = vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(rt + 16));
-                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(p_lo),
-                                      vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2]));
-                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(p_hi),
-                                      vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2 + 1]));
-                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(r_lo),
-                                      vdupq_n_f32(dw * d2[st * bpr + b]));
-                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(r_hi),
+                    const int32x4_t p_both = vdotq_s32(
+                        vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(qt)), hi, vld1q_s8(qt + 16));
+                    const int32x4_t r_both = vdotq_s32(
+                        vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(rt)), hi, vld1q_s8(rt + 16));
+                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(p_both),
+                                      vdupq_n_f32(dw * d1[st * bpr + b]));
+                    acc[t] = vfmaq_f32(acc[t], vcvtq_f32_s32(r_both),
                                       vdupq_n_f32(dw * d2[st * bpr + b]));
                 }
             }
@@ -382,11 +369,11 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_dotprod(
     static thread_local std::vector<float> s2;
     q1.resize(blocks_per_row * 32);
     q2.resize(blocks_per_row * 32);
-    d1.resize(blocks_per_row * 2);
+    d1.resize(blocks_per_row);
     d2.resize(blocks_per_row);
-    s1.resize(blocks_per_row * 2);
+    s1.resize(blocks_per_row);
     s2.assign(blocks_per_row * 2, 0.0f);
-    quantize_primary(x, blocks_per_row * 2, q1.data(), d1.data(), s1.data());
+    quantize_primary(x, blocks_per_row, q1.data(), d1.data(), s1.data());
     quantize_residual(x, blocks_per_row, q1.data(), d1.data(), q2.data(), d2.data(), s2.data());
     const uint8x16_t mask_lo = vdupq_n_u8(0x0f);
     for (size_t r = 0; r < out_rows; ++r) {
@@ -399,16 +386,15 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_dotprod(
             const int8x16_t hi = vreinterpretq_s8_u8(vshrq_n_u8(packed, 4));
             const float dw = f16_to_f32(row[b].d_f16);
             const float mw = f16_to_f32(row[b].m_f16);
-            const int32x4_t p_lo = vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q1.data() + b * 32));
-            const int32x4_t q_lo = vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q2.data() + b * 32));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(p_lo), vdupq_n_f32(dw * d1[b * 2]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_lo), vdupq_n_f32(dw * d2[b]));
-            msum += mw * (d1[b * 2] * s1[b * 2] + d2[b] * s2[b * 2]);
-            const int32x4_t p_hi = vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(q1.data() + b * 32 + 16));
-            const int32x4_t q_hi = vdotq_s32(vdupq_n_s32(0), hi, vld1q_s8(q2.data() + b * 32 + 16));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(p_hi), vdupq_n_f32(dw * d1[b * 2 + 1]));
-            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_hi), vdupq_n_f32(dw * d2[b]));
-            msum += mw * (d1[b * 2 + 1] * s1[b * 2 + 1] + d2[b] * s2[b * 2 + 1]);
+            const int32x4_t p_both = vdotq_s32(
+                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q1.data() + b * 32)), hi,
+                vld1q_s8(q1.data() + b * 32 + 16));
+            const int32x4_t q_both = vdotq_s32(
+                vdotq_s32(vdupq_n_s32(0), lo, vld1q_s8(q2.data() + b * 32)), hi,
+                vld1q_s8(q2.data() + b * 32 + 16));
+            acc = vfmaq_f32(acc, vcvtq_f32_s32(p_both), vdupq_n_f32(dw * d1[b]));
+            acc = vfmaq_f32(acc, vcvtq_f32_s32(q_both), vdupq_n_f32(dw * d2[b]));
+            msum += mw * (d1[b] * s1[b] + d2[b] * s2[b]);
         }
         out[r] = vaddvq_f32(acc) + msum;
     }
@@ -432,10 +418,10 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q8_0_f32_dotprod(
     static thread_local std::vector<int8_t> q1;
     static thread_local std::vector<float> d1;
     q1.resize(seq_len * in_cols);
-    d1.resize(seq_len * bpr * 2);
+    d1.resize(seq_len * bpr);
     for (size_t s = 0; s < seq_len; ++s) {
-        quantize_primary(x + s * in_cols, bpr * 2, q1.data() + s * in_cols,
-                         d1.data() + s * bpr * 2, nullptr);
+        quantize_primary(x + s * in_cols, bpr, q1.data() + s * in_cols,
+                         d1.data() + s * bpr, nullptr);
     }
     for (size_t r = 0; r < out_rows; ++r) {
         const RawBlockQ8_0* row = base + r * bpr;
@@ -451,12 +437,10 @@ jxvgpu_status_t jxvgpu_kernel_matmul_q8_0_f32_dotprod(
                 for (int tt = 0; tt < 4; ++tt) {
                     const size_t st = s + static_cast<size_t>(tt);
                     const int8_t* qt = q1.data() + st * in_cols + b * 32;
-                    const int32x4_t p_lo = vdotq_s32(vdupq_n_s32(0), w_lo, vld1q_s8(qt));
-                    const int32x4_t p_hi = vdotq_s32(vdupq_n_s32(0), w_hi, vld1q_s8(qt + 16));
-                    acc[tt] = vfmaq_f32(acc[tt], vcvtq_f32_s32(p_lo),
-                                       vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2]));
-                    acc[tt] = vfmaq_f32(acc[tt], vcvtq_f32_s32(p_hi),
-                                       vdupq_n_f32(dw * d1[st * bpr * 2 + b * 2 + 1]));
+                    const int32x4_t p_both = vdotq_s32(
+                        vdotq_s32(vdupq_n_s32(0), w_lo, vld1q_s8(qt)), w_hi, vld1q_s8(qt + 16));
+                    acc[tt] = vfmaq_f32(acc[tt], vcvtq_f32_s32(p_both),
+                                       vdupq_n_f32(dw * d1[st * bpr + b]));
                 }
             }
             for (int tt = 0; tt < 4; ++tt) {

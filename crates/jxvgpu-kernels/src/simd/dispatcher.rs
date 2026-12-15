@@ -515,14 +515,14 @@ mod tests {
         // matching vcvta) with f64 accumulation. This checks the SDOT arithmetic and layout
         // exactly, not the (expected) int8 quantization error against an FP32 dot.
         let mut qx = vec![0i8; blocks * 32];
-        let mut dx = vec![0f64; blocks * 2];
-        for b in 0..blocks * 2 {
-            let xb = &x[b * 16..b * 16 + 16];
+        let mut dx = vec![0f64; blocks];
+        for b in 0..blocks {
+            let xb = &x[b * 32..b * 32 + 32];
             let amax = xb.iter().fold(0f32, |m, v| m.max(v.abs()));
             let d = amax / 127.0;
             dx[b] = d as f64;
             for (i, v) in xb.iter().enumerate() {
-                qx[b * 16 + i] = if d == 0.0 {
+                qx[b * 32 + i] = if d == 0.0 {
                     0
                 } else {
                     ((v / d).round() as i32).clamp(-128, 127) as i8
@@ -533,14 +533,12 @@ mod tests {
             let mut expect = 0f64;
             for b in 0..blocks {
                 let base = (r * blocks + b) * 34;
-                let mut s_lo = 0f64;
-                let mut s_hi = 0f64;
-                for i in 0..16 {
-                    s_lo += (w[base + 2 + i] as i8) as f64 * qx[b * 32 + i] as f64;
-                    s_hi += (w[base + 2 + 16 + i] as i8) as f64 * qx[b * 32 + 16 + i] as f64;
+                let mut s = 0f64;
+                for i in 0..32 {
+                    s += (w[base + 2 + i] as i8) as f64 * qx[b * 32 + i] as f64;
                 }
                 // every weight scale in this fixture is f16 1.0
-                expect += dx[b * 2] * s_lo + dx[b * 2 + 1] * s_hi;
+                expect += dx[b] * s;
             }
             let tol = 1e-4 * expect.abs().max(1.0);
             assert!(
