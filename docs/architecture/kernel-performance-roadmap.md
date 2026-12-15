@@ -50,6 +50,12 @@ These were implemented, measured and reverted; each is recorded in `PERFORMANCE.
 - Four-row-interleaved weight repacking: 3B 19.9 vs 23.1 tok/s at 8T.
 - FP16 `FMLAL` widening multiply-accumulate for the LM head: 1024 vs 1083 tok/s.
 - Software prefetch hints in the four-row loops: 15M 1T 970-1000 vs 1060-1083 tok/s.
+- Eight-row blocking for the F16 LM-head matvec: 1120-1143 vs ~1220 tok/s.
+
+Superseded: the Q4_0 residual activation term was removed after per-32 scales made single-term
+quantization match `llama.cpp` exactly (+13% 1T decode). Eight-row blocking for the Q4_0 SDOT
+matvec is neutral after that change (1229-1243 vs 1203-1240 tok/s), so the simpler four-row
+version is kept.
 
 Conclusion: the gap is not addressable by local tweaks inside the current kernel shape.
 
