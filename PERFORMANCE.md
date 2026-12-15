@@ -147,38 +147,38 @@ Multithreading adds wakeup and synchronization overhead. Before setting any para
 
 | Workload | Backend | Dimensions | Mean (us) | Throughput | Speedup | Max Abs Error |
 | --- | --- | --- | --- | --- | --- | --- |
-| `vector_add_f32` | Scalar (1T Reference) | `N=1048576` | 181.6 | 69.30 GB/s | 1.00x | `0.00e+00` |
-| `vector_add_f32` | ARM NEON (1T SIMD) | `N=1048576` | 198.5 | 63.39 GB/s | 0.91x | `0.00e+00` |
-| `vector_add_f32` | ARM NEON (16T Parallel) | `N=1048576` | 107.8 | 116.73 GB/s | 1.68x | `0.00e+00` |
-| `layer_norm_f32` | Scalar (1T Reference) | `N=262144` | 454.2 | 577.21 Melem/s | 1.00x | `0.00e+00` |
-| `layer_norm_f32` | ARM NEON (1T SIMD) | `N=262144` | 168.1 | 1559.69 Melem/s | 2.70x | `4.77e-06` |
-| `rms_norm_f32` | Scalar (1T Reference) | `N=262144` | 236.1 | 1110.32 Melem/s | 1.00x | `0.00e+00` |
-| `rms_norm_f32` | ARM NEON (1T SIMD) | `N=262144` | 98.1 | 2672.08 Melem/s | 2.41x | `2.98e-06` |
-| `softmax_f32` | Scalar (1T Reference) | `N=262144` | 1207.5 | 217.09 Melem/s | 1.00x | `0.00e+00` |
-| `softmax_f32` | ARM NEON (1T SIMD) | `N=262144` | 392.0 | 668.67 Melem/s | 3.08x | `4.55e-12` |
-| `gelu_f32` | Scalar (1T Reference) | `N=262144` | 1555.3 | 168.55 Melem/s | 1.00x | `0.00e+00` |
-| `gelu_f32` | ARM NEON (1T SIMD) | `N=262144` | 532.9 | 491.95 Melem/s | 2.92x | `1.19e-07` |
-| `matmul_f32` | Scalar Tiled (1T Reference) | `256x256x256` | 1610.5 | 20.83 GFLOP/s | 1.00x | `0.00e+00` |
-| `matmul_f32` | ARM NEON Tiled (1T) | `256x256x256` | 1487.8 | 22.55 GFLOP/s | 1.08x | `6.68e-06` |
-| `matmul_f32` | ARM NEON Tiled (16T Parallel) | `256x256x256` | 200.4 | 167.42 GFLOP/s | 8.04x | `6.68e-06` |
-| `tensor_pipeline` | Scalar Tensor (1T Reference) | `[2,128,256]` | 2251.0 | 14.91 GFLOP/s | 1.00x | `0.00e+00` |
-| `tensor_pipeline` | ARM NEON Tensor (16T Parallel) | `[2,128,256]` | 1019.2 | 32.92 GFLOP/s | 2.21x | `1.19e-06` |
-| `llm_infer` | FP32 Scalar (1T Reference) | `L=2,H=256,P=16,G=8` | 19521.7 | 1229.40 tok/s | 1.00x | `0.00e+00` |
-| `llm_infer` | FP32 ARM NEON (16T) | `L=2,H=256,P=16,G=8` | 3136.1 | 7652.76 tok/s | 6.22x | `2.74e-06` |
-| `llm_infer` | Q8_0 ARM NEON (16T) | `L=2,H=256,P=16,G=8` | 2568.1 | 9345.60 tok/s | 7.60x | `1.89e-01` |
-| `llm_infer` | Q4_0 ARM NEON (16T) | `L=2,H=256,P=16,G=8` | 2785.9 | 8614.82 tok/s | 7.01x | `4.66e-01` |
-| `memory_write` | Host RAM (page-aligned) | `N=64.0 MiB` | 1685.8 | 39.81 GB/s | 1.00x | `0.00e+00` |
-| `memory_read` | Host RAM (page-aligned) | `N=64.0 MiB` | 2909.6 | 23.06 GB/s | 1.00x | `0.00e+00` |
-| `memory_copy` | Host RAM (page-aligned) | `N=64.0 MiB` | 3191.3 | 42.06 GB/s | 1.00x | `0.00e+00` |
-| `alloc_aligned` | AlignedBlock (fresh) | `N=1.0 MiB x 200` | 7.5 | 0.13 Mops/s | 1.00x | `0.00e+00` |
-| `alloc_pooled` | VirtualMemoryEngine (slab pool) | `N=1.0 MiB x 200` | 6.8 | 0.15 Mops/s | 1.11x | `0.00e+00` |
-| `sched_submit_wait` | 1T Executor | `tasks=4096` | 7.4 | 0.14 Mtasks/s | 1.00x | `0.00e+00` |
-| `sched_submit_wait` | 16T Executor | `tasks=4096` | 6.6 | 0.15 Mtasks/s | 1.12x | `0.00e+00` |
-| `sched_parallel_for` | 16T Executor | `chunks=4096` | 6.3 | 0.16 Mchunks/s | 1.00x | `0.00e+00` |
+| `vector_add_f32` | Scalar (1T Reference) | `N=1048576` | 237.8 | 52.91 GB/s | 1.00x | `0.00e+00` |
+| `vector_add_f32` | ARM NEON (1T SIMD) | `N=1048576` | 259.3 | 48.53 GB/s | 0.92x | `0.00e+00` |
+| `vector_add_f32` | ARM NEON (16T Parallel) | `N=1048576` | 143.5 | 87.69 GB/s | 1.66x | `0.00e+00` |
+| `layer_norm_f32` | Scalar (1T Reference) | `N=262144` | 459.3 | 570.75 Melem/s | 1.00x | `0.00e+00` |
+| `layer_norm_f32` | ARM NEON (1T SIMD) | `N=262144` | 176.0 | 1489.22 Melem/s | 2.61x | `4.77e-06` |
+| `rms_norm_f32` | Scalar (1T Reference) | `N=262144` | 243.2 | 1078.07 Melem/s | 1.00x | `0.00e+00` |
+| `rms_norm_f32` | ARM NEON (1T SIMD) | `N=262144` | 104.6 | 2505.52 Melem/s | 2.32x | `2.98e-06` |
+| `softmax_f32` | Scalar (1T Reference) | `N=262144` | 1211.7 | 216.35 Melem/s | 1.00x | `0.00e+00` |
+| `softmax_f32` | ARM NEON (1T SIMD) | `N=262144` | 392.5 | 667.92 Melem/s | 3.09x | `4.55e-12` |
+| `gelu_f32` | Scalar (1T Reference) | `N=262144` | 1561.7 | 167.86 Melem/s | 1.00x | `0.00e+00` |
+| `gelu_f32` | ARM NEON (1T SIMD) | `N=262144` | 534.5 | 490.43 Melem/s | 2.92x | `1.19e-07` |
+| `matmul_f32` | Scalar Tiled (1T Reference) | `256x256x256` | 1634.9 | 20.52 GFLOP/s | 1.00x | `0.00e+00` |
+| `matmul_f32` | ARM NEON Tiled (1T) | `256x256x256` | 1491.4 | 22.50 GFLOP/s | 1.10x | `6.68e-06` |
+| `matmul_f32` | ARM NEON Tiled (16T Parallel) | `256x256x256` | 255.0 | 131.56 GFLOP/s | 6.41x | `6.68e-06` |
+| `tensor_pipeline` | Scalar Tensor (1T Reference) | `[2,128,256]` | 2252.4 | 14.90 GFLOP/s | 1.00x | `0.00e+00` |
+| `tensor_pipeline` | ARM NEON Tensor (16T Parallel) | `[2,128,256]` | 905.1 | 37.07 GFLOP/s | 2.49x | `1.19e-06` |
+| `llm_infer` | FP32 Scalar (1T Reference) | `L=2,H=256,P=16,G=8` | 19240.3 | 1247.38 tok/s | 1.00x | `0.00e+00` |
+| `llm_infer` | FP32 ARM NEON (16T) | `L=2,H=256,P=16,G=8` | 3782.7 | 6344.67 tok/s | 5.09x | `2.74e-06` |
+| `llm_infer` | Q8_0 ARM NEON (16T) | `L=2,H=256,P=16,G=8` | 3364.0 | 7134.39 tok/s | 5.72x | `1.89e-01` |
+| `llm_infer` | Q4_0 ARM NEON (16T) | `L=2,H=256,P=16,G=8` | 2888.1 | 8309.93 tok/s | 6.66x | `4.80e-01` |
+| `memory_write` | Host RAM (page-aligned) | `N=64.0 MiB` | 1140.6 | 58.84 GB/s | 1.00x | `0.00e+00` |
+| `memory_read` | Host RAM (page-aligned) | `N=64.0 MiB` | 3141.2 | 21.36 GB/s | 1.00x | `0.00e+00` |
+| `memory_copy` | Host RAM (page-aligned) | `N=64.0 MiB` | 3068.6 | 43.74 GB/s | 1.00x | `0.00e+00` |
+| `alloc_aligned` | AlignedBlock (fresh) | `N=1.0 MiB x 200` | 8.0 | 0.13 Mops/s | 1.00x | `0.00e+00` |
+| `alloc_pooled` | VirtualMemoryEngine (slab pool) | `N=1.0 MiB x 200` | 7.9 | 0.13 Mops/s | 1.02x | `0.00e+00` |
+| `sched_submit_wait` | 1T Executor | `tasks=4096` | 19.7 | 0.05 Mtasks/s | 1.00x | `0.00e+00` |
+| `sched_submit_wait` | 16T Executor | `tasks=4096` | 12.9 | 0.08 Mtasks/s | 1.52x | `0.00e+00` |
+| `sched_parallel_for` | 16T Executor | `chunks=4096` | 13.5 | 0.07 Mchunks/s | 1.00x | `0.00e+00` |
 
 **Interpretation caveats (read before quoting):**
 1. These are NEON numbers on aarch64. Compare only within this table; they are not comparable to the AVX-512 Windows numbers in §5–§7.
-2. Measured after the thread-scaling and SDOT kernel work (§10, §11). Nearly every 16-thread row now scales: `vector_add` 1.68x, `matmul` 8.04x, `llm_infer` 6.22x (FP32), 7.60x (Q8_0), 7.01x (Q4_0), `sched_submit_wait` 1.12x. The only row below 1.00x is `vector_add` NEON 1T (0.91x), which is DRAM-bound.
+2. Measured after the thread-scaling and SDOT kernel work (§10, §11). All 16-thread rows scale over their 1-thread reference except `vector_add` NEON 1T (DRAM-bound, ~0.9x of scalar); exact per-run speedups vary with host load, so treat the table as one snapshot and use `--save`/`--compare` for deltas.
 3. `llm_infer` quantized max-abs-error is against the FP32 scalar reference and includes quantization error (`Q8_0` `1.03e-1`, `Q4_0` `4.66e-1`); it is not a parity claim.
 4. This is emulation-free native aarch64 execution, but it is a shared container host: absolute latencies vary with host load. Only the relative speedups in one run are meaningful.
 
