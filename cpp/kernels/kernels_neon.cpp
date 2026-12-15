@@ -672,6 +672,7 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_neon(const void* w_q4, const float
 }
 
 
+#if JXVGPU_HAS_ARM_NEON_TU
 // Q6_K unpacking: 6-bit value = low nibble of ql | ((2 bits of qh) << 4), biased by -32.
 inline int8x16_t q6_unpack(uint8x16_t ql, uint8x16_t qh, int qh_shift, bool high_nibble) noexcept {
     const uint8x16_t nib = high_nibble ? vshrq_n_u8(ql, 4) : vandq_u8(ql, vdupq_n_u8(0x0f));
@@ -690,6 +691,7 @@ inline void q6_fma(float32x4_t& acc, int8x16_t q, const float* xp, float scale) 
     acc = vfmaq_f32(acc, vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi))), vmulq_f32(s, vld1q_f32(xp + 8)));
     acc = vfmaq_f32(acc, vcvtq_f32_s32(vmovl_s16(vget_high_s16(hi))), vmulq_f32(s, vld1q_f32(xp + 12)));
 }
+#endif // JXVGPU_HAS_ARM_NEON_TU
 
 jxvgpu_status_t jxvgpu_kernel_matvec_q6_k_f32_neon(const void* w_q6, const float* x, float* out, size_t out_rows, size_t blocks_per_row) {
 #if JXVGPU_HAS_ARM_NEON_TU
