@@ -217,6 +217,14 @@ impl SimdDispatcher {
         }
     }
 
+    /// SwiGLU activation: `out = silu(gate) * up`.
+    pub fn dispatch_silu_mul(&self, gate: &[f32], up: &[f32], out: &mut [f32]) -> JxResult<()> {
+        match self.selected_isa {
+            SimdTier::Neon => CppKernelBridge::silu_mul_f32_neon(gate, up, out),
+            _ => CppKernelBridge::silu_mul_f32_scalar(gate, up, out),
+        }
+    }
+
     pub fn dispatch_gelu(&self, input: &[f32], out: &mut [f32]) -> JxResult<()> {
         match self.selected_isa {
             SimdTier::Avx512 => CppKernelBridge::gelu_f32_avx512(input, out),

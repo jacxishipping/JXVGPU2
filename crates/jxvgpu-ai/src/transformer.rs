@@ -76,6 +76,7 @@ pub struct InferenceScratch {
     proj_out: Vec<f32>,
     gate_buf: Vec<f32>,
     up_buf: Vec<f32>,
+    silu_buf: Vec<f32>,
     final_normed: Vec<f32>,
 }
 
@@ -95,6 +96,7 @@ impl InferenceScratch {
         self.v.resize(skv, 0.0);
         self.attn_out.resize(sh, 0.0);
         self.proj_out.resize(sh, 0.0);
+        self.silu_buf.resize(seq_len * inter, 0.0);
         self.gate_buf.resize(si, 0.0);
         self.up_buf.resize(si, 0.0);
         self.final_normed.resize(h, 0.0);
@@ -429,6 +431,13 @@ impl TransformerModel {
                 .dequantize_row_to_f32(idx, &mut scratch.hidden[s * h..(s + 1) * h])?;
         }
 
+        // Optional per-stage attribution (no profiler is available in every environment).
+        let timing = std::env::var_os("JXVGPU_STAGE_TIMERS").is_some();
+        let mut st_qkv = 0.0f64;
+        let mut st_attn = 0.0f64;
+        let mut st_wo = 0.0f64;
+        let mut st_ffn = 0.0f64;
+
         for (layer_idx, layer) in self.layers.iter().enumerate() {
             // Pre-attention SIMD RMSNorm
             for s in 0..seq_len {
@@ -441,6 +450,7 @@ impl TransformerModel {
             }
 
             // Q, K, V projections
+            let t0 = timing.then(std::time::Instant::now);
             layer.wq.linear_forward(
                 &scratch.normed,
                 seq_len,
@@ -463,7 +473,12 @@ impl TransformerModel {
                 Some(&self.executor),
             )?;
 
+            if let Some(t) = t0 {
+                st_qkv += t.elapsed().as_secs_f64() * 1e3;
+            }
+
             // Precomputed Rotary Position Embeddings on Q and K
+            let t0 = timing.then(std::time::Instant::now);
             self.rope_table.apply_inplace_f32(
                 &mut scratch.q,
                 seq_len,
@@ -498,7 +513,12 @@ impl TransformerModel {
                 )
             })?;
 
+            if let Some(t) = t0 {
+                st_attn += t.elapsed().as_secs_f64() * 1e3;
+            }
+
             // Output projection + residual connection
+            let t0 = timing.then(std::time::Instant::now);
             layer.wo.linear_forward(
                 &scratch.attn_out,
                 seq_len,
@@ -510,7 +530,12 @@ impl TransformerModel {
                 scratch.hidden[i] += scratch.proj_out[i];
             }
 
+            if let Some(t) = t0 {
+                st_wo += t.elapsed().as_secs_f64() * 1e3;
+            }
+
             // Post-attention SIMD RMSNorm
+            let t0 = timing.then(std::time::Instant::now);
             for s in 0..seq_len {
                 self.dispatcher.dispatch_rms_norm(
                     &scratch.hidden[s * h..(s + 1) * h],
@@ -536,14 +561,15 @@ impl TransformerModel {
                 Some(&self.executor),
             )?;
 
-            for i in 0..(seq_len * inter) {
-                let g = scratch.gate_buf[i];
-                let silu = g / (1.0 + (-g).exp());
-                scratch.gate_buf[i] = silu * scratch.up_buf[i];
-            }
+            // SwiGLU through the SIMD kernel: the scalar `exp` loop was a large share of FFN time.
+            self.dispatcher.dispatch_silu_mul(
+                &scratch.gate_buf[..seq_len * inter],
+                &scratch.up_buf[..seq_len * inter],
+                &mut scratch.silu_buf[..seq_len * inter],
+            )?;
 
             layer.w_down.linear_forward(
-                &scratch.gate_buf,
+                &scratch.silu_buf,
                 seq_len,
                 &mut scratch.proj_out,
                 &self.dispatcher,
@@ -552,9 +578,13 @@ impl TransformerModel {
             for i in 0..(seq_len * h) {
                 scratch.hidden[i] += scratch.proj_out[i];
             }
+            if let Some(t) = t0 {
+                st_ffn += t.elapsed().as_secs_f64() * 1e3;
+            }
         }
 
         // Final SIMD RMSNorm on last token & LM head logits
+        let t_head = timing.then(std::time::Instant::now);
         let last_hidden = &scratch.hidden[(seq_len - 1) * h..seq_len * h];
         self.dispatcher.dispatch_rms_norm(
             last_hidden,
@@ -571,6 +601,13 @@ impl TransformerModel {
             &self.dispatcher,
             Some(&self.executor),
         )?;
+        if timing {
+            let head = t_head.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
+            let total = st_qkv + st_attn + st_wo + st_ffn + head;
+            eprintln!(
+                "[stages] qkv={st_qkv:.1}ms attn={st_attn:.1}ms wo={st_wo:.1}ms ffn={st_ffn:.1}ms head={head:.1}ms total={total:.1}ms"
+            );
+        }
         Ok(logits)
     }
 }

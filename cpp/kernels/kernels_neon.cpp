@@ -499,20 +499,36 @@ jxvgpu_status_t jxvgpu_kernel_matvec_f16_f32_neon(const uint16_t* w_f16, const f
     if (out_rows == 0) return JXVGPU_STATUS_OK;
     if (w_f16 == nullptr || x == nullptr || out == nullptr) return JXVGPU_STATUS_INVALID_ARG;
     try {
-        for (size_t r = 0; r < out_rows; ++r) {
+        // Four output rows per activation load: the LM head is the largest single tensor, and
+        // x is shared by every row, so loading it once per group removes most of its traffic.
+        size_t r = 0;
+        const size_t end8 = in_cols & ~static_cast<size_t>(7);
+        for (; r + 4 <= out_rows; r += 4) {
+            const uint16_t* rows[4] = {w_f16 + (r + 0) * in_cols, w_f16 + (r + 1) * in_cols,
+                                      w_f16 + (r + 2) * in_cols, w_f16 + (r + 3) * in_cols};
+            float32x4_t acc[4] = {vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f),
+                                 vdupq_n_f32(0.0f)};
+            size_t c = 0;
+            for (; c < end8; c += 8) {
+                const float32x4_t x0 = vld1q_f32(x + c);
+                const float32x4_t x1 = vld1q_f32(x + c + 4);
+#pragma clang loop unroll(full)
+                for (int i = 0; i < 4; ++i) {
+                    acc[i] = vfmaq_f32(acc[i], vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(rows[i] + c))), x0);
+                    acc[i] = vfmaq_f32(acc[i], vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(rows[i] + c + 4))), x1);
+                }
+            }
+            for (int i = 0; i < 4; ++i) {
+                float s = vaddvq_f32(acc[i]);
+                for (size_t c2 = c; c2 < in_cols; ++c2) s += f16_bits_to_f32_neon(rows[i][c2]) * x[c2];
+                out[r + i] = s;
+            }
+        }
+        for (; r < out_rows; ++r) {
             const uint16_t* wr = w_f16 + r * in_cols;
             float32x4_t acc0 = vdupq_n_f32(0.0f);
-            float32x4_t acc1 = vdupq_n_f32(0.0f);
             size_t c = 0;
-            const size_t end8 = in_cols & ~static_cast<size_t>(7);
-            // Hardware FP16->FP32 conversion with two accumulators (this kernel dominates
-            // LM-head cost, and the scalar bit conversion it replaced was the bottleneck).
-            for (; c < end8; c += 8) {
-                acc0 = vfmaq_f32(acc0, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(wr + c))), vld1q_f32(x + c));
-                acc1 = vfmaq_f32(acc1, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(wr + c + 4))), vld1q_f32(x + c + 4));
-            }
-            acc0 = vaddq_f32(acc0, acc1);
-            for (; c + 4 <= in_cols; c += 4) {
+            for (; c < end8; c += 4) {
                 acc0 = vfmaq_f32(acc0, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(wr + c))), vld1q_f32(x + c));
             }
             float s = vaddvq_f32(acc0);
@@ -719,6 +735,34 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q6_k_f32_neon(const void* w_q6, const float
     }
 #else
     (void)w_q6; (void)x; (void)out; (void)out_rows; (void)blocks_per_row;
+    return JXVGPU_STATUS_UNSUPPORTED_ISA;
+#endif
+}
+
+
+jxvgpu_status_t jxvgpu_kernel_silu_mul_f32_neon(const float* gate, const float* up, float* out, size_t len) {
+#if JXVGPU_HAS_ARM_NEON_TU
+    if (len == 0) return JXVGPU_STATUS_OK;
+    if (gate == nullptr || up == nullptr || out == nullptr) return JXVGPU_STATUS_INVALID_ARG;
+    try {
+        const float32x4_t one = vdupq_n_f32(1.0f);
+        size_t i = 0;
+        const size_t end4 = len & ~static_cast<size_t>(3);
+        for (; i < end4; i += 4) {
+            const float32x4_t g = vld1q_f32(gate + i);
+            const float32x4_t s = vdivq_f32(g, vaddq_f32(one, expq_f32(vnegq_f32(g))));
+            vst1q_f32(out + i, vmulq_f32(s, vld1q_f32(up + i)));
+        }
+        for (; i < len; ++i) {
+            const float g = gate[i];
+            out[i] = (g / (1.0f + std::exp(-g))) * up[i];
+        }
+        return JXVGPU_STATUS_OK;
+    } catch (...) {
+        return JXVGPU_STATUS_INTERNAL_ERROR;
+    }
+#else
+    (void)gate; (void)up; (void)out; (void)len;
     return JXVGPU_STATUS_UNSUPPORTED_ISA;
 #endif
 }

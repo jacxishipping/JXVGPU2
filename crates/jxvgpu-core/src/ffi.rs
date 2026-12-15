@@ -239,6 +239,18 @@ extern "C" {
     fn jxvgpu_kernel_gelu_f32_avx2(input: *const f32, out: *mut f32, len: usize) -> i32;
     fn jxvgpu_kernel_gelu_f32_avx512(input: *const f32, out: *mut f32, len: usize) -> i32;
     fn jxvgpu_kernel_gelu_f32_neon(input: *const f32, out: *mut f32, len: usize) -> i32;
+    fn jxvgpu_kernel_silu_mul_f32_scalar(
+        gate: *const f32,
+        up: *const f32,
+        out: *mut f32,
+        len: usize,
+    ) -> i32;
+    fn jxvgpu_kernel_silu_mul_f32_neon(
+        gate: *const f32,
+        up: *const f32,
+        out: *mut f32,
+        len: usize,
+    ) -> i32;
     // ARM NEON kernels
     fn jxvgpu_kernel_vec_add_f32_neon(
         a: *const f32,
@@ -1345,6 +1357,47 @@ impl CppKernelBridge {
         let st =
             unsafe { jxvgpu_kernel_gelu_f32_neon(input.as_ptr(), out.as_mut_ptr(), input.len()) };
         map_status(st, "jxvgpu_kernel_gelu_f32_neon")
+    }
+
+    pub fn silu_mul_f32_scalar(gate: &[f32], up: &[f32], out: &mut [f32]) -> JxResult<()> {
+        if gate.len() != up.len() || gate.len() != out.len() {
+            return Err(JxError::InvalidArgument(format!(
+                "slice length mismatch in silu_mul_f32_scalar: gate={}, up={}, out={}",
+                gate.len(),
+                up.len(),
+                out.len()
+            )));
+        }
+        let st = unsafe {
+            jxvgpu_kernel_silu_mul_f32_scalar(
+                gate.as_ptr(),
+                up.as_ptr(),
+                out.as_mut_ptr(),
+                gate.len(),
+            )
+        };
+        map_status(st, "jxvgpu_kernel_silu_mul_f32_scalar")
+    }
+
+    pub fn silu_mul_f32_neon(gate: &[f32], up: &[f32], out: &mut [f32]) -> JxResult<()> {
+        Self::ensure_neon()?;
+        if gate.len() != up.len() || gate.len() != out.len() {
+            return Err(JxError::InvalidArgument(format!(
+                "slice length mismatch in silu_mul_f32_neon: gate={}, up={}, out={}",
+                gate.len(),
+                up.len(),
+                out.len()
+            )));
+        }
+        let st = unsafe {
+            jxvgpu_kernel_silu_mul_f32_neon(
+                gate.as_ptr(),
+                up.as_ptr(),
+                out.as_mut_ptr(),
+                gate.len(),
+            )
+        };
+        map_status(st, "jxvgpu_kernel_silu_mul_f32_neon")
     }
     // --- Multi-row GEMV wrappers (F32, F16, Q8_0, Q4_0) ---
 

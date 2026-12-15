@@ -534,4 +534,20 @@ jxvgpu_status_t jxvgpu_kernel_matvec_q4_1_f32_scalar(
     }
 }
 
+
+jxvgpu_status_t jxvgpu_kernel_silu_mul_f32_scalar(
+    const float* gate, const float* up, float* out, size_t len) {
+    if (len == 0) {
+        return JXVGPU_STATUS_OK;
+    }
+    if (gate == nullptr || up == nullptr || out == nullptr) {
+        return JXVGPU_STATUS_INVALID_ARG;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        const float g = gate[i];
+        out[i] = (g / (1.0f + std::exp(-g))) * up[i];
+    }
+    return JXVGPU_STATUS_OK;
+}
+
 } // extern "C"
