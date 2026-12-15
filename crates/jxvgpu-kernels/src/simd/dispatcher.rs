@@ -366,6 +366,10 @@ impl SimdDispatcher {
 fn dotprod_available() -> bool {
     #[cfg(target_arch = "aarch64")]
     {
+        // Debug/benchmark override so the NEON path can be compared against SDOT on real models.
+        if std::env::var_os("JXVGPU_DISABLE_DOTPROD").is_some() {
+            return false;
+        }
         std::arch::is_aarch64_feature_detected!("dotprod")
     }
     #[cfg(not(target_arch = "aarch64"))]

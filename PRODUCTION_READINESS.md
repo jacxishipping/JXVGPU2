@@ -67,6 +67,8 @@ Each open gate below is defined in full - scope, dependencies, and acceptance cr
 | Release artifacts are unsigned | High | Medium | Add signing/attestation in the release workflow. |
 | Sandbox-specific test artifacts hide a clean-checkout failure | Low | Medium | Run CI on the release commit; do not rely on local `build-cpp` outputs. |
 | Dependent kernels race because queued commands execute concurrently | Medium | Medium | Documented in `CommandQueue`; tests synchronize between dependent kernels. A dependency-aware queue is the long-term fix. |
+| Greedy output diverges from `llama.cpp` on larger models | Medium | High | On the 3B Q8_0 model the first ~23 tokens match and then diverge, reproducing on the FP32 NEON path (not SDOT). Root-cause before claiming large-model parity. |
+| Common community GGUF quants contain unsupported tensor types | High | Medium | The 3B Q4_0 file contains `Q4_1` and is rejected with an explicit error. Extend the parser/quant support or document conversion guidance. |
 
 ## 5. GA Exit Criteria
 

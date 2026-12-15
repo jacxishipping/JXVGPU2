@@ -243,3 +243,25 @@ Greedy parity against `llama.cpp` b13269 remains 48/48 exact for both `stories15
 **Follow-up F16 fix and prefill measurement.** The NEON F16 matvec used by the LM head still converted each half with scalar bit manipulation; it now uses hardware `vcvt_f32_f16` with two accumulators, lifting 1T decode from ~695 to ~730 tok/s. Prefill (101-token prompt, Q4_0) measured 1,385 tok/s (1T), 4,297 tok/s (4T) and 7,101 tok/s (16T) versus 19,393 tok/s for `llama.cpp` b13269 at 4T.
 
 **Prefill GEMM micro-kernel.** Prefill was one GEMV per token, re-reading the whole weight matrix for every prompt token. `jxvgpu_kernel_matmul_q4_0_f32_dotprod` now runs a strided multi-token kernel that loads each weight block once and reuses it across four tokens; `linear_forward` calls it once per chunk for Q4_0 when `seq_len > 1` (other formats keep the per-token loop). After it, prefill (same 101-token prompt) measures 1,423 tok/s (1T), 5,120 tok/s (4T), 7,466 tok/s (16T) - about +19% at 4T - with greedy parity unchanged. It remains ~3.8x behind `llama.cpp` at 4T, which needs deeper register blocking and weight repacking.
+
+## 12. 3B Model Comparison (2026-12-15)
+
+- **Model:** `Llama-3.2-3B-Instruct-Q8_0.gguf` (bartowski), 3,421,899,296 bytes, LLaMA 28L, H=3072, vocab=128,256.
+- **Reference engine:** `llama.cpp` b13269 (commit `467be7e23`), `llama-completion -no-cnv`, greedy (`--temp 0`), prompt `Once upon a time`, `ctx=512`.
+- **JX-VGPU:** `jxvgpu infer --max-tokens 32 --temperature 0 --top-k 0 --ctx 512`.
+- **Host:** aarch64 container, 16 cores, 31.37 GiB RAM (same as §8).
+
+| Threads | Engine | Prefill (tok/s) | Decode (tok/s) |
+| --- | --- | --- | --- |
+| 4 | `llama.cpp b13269` | 64.6 | 31.7 |
+| 4 | JX-VGPU `0.1.0` | 12.8 | 13.5 (0.43x) |
+| 16 | `llama.cpp b13269` | 158.3 | 52.6 |
+| 16 | JX-VGPU `0.1.0` | 31.7 | 14.5 (0.28x) |
+
+**Findings.**
+1. **Format coverage:** the 3B `Q4_0` file (bartowski, 1.92 GB) does **not** load - it contains GGML type id 3 (`Q4_1`), which JX-VGPU does not implement. Only the `Q8_0` variant was usable for this comparison. Common community quants therefore are not guaranteed loadable.
+2. **Greedy parity:** the first ~23 tokens match `llama.cpp` exactly, then diverge (`Sophia` vs `Emily` at token 24) - and the divergence reproduces with `JXVGPU_DISABLE_DOTPROD=1` on the plain FP32 NEON path, so it is an implementation-level numerical difference (attention/RoPE/KV or softmax accumulation), **not** the int8 SDOT quantization. This needs a root cause before large-model parity can be claimed.
+3. **Throughput:** at 3B, JX-VGPU is 0.20x of `llama.cpp` prefill and 0.28-0.43x decode. Decode at ~69 ms/token is consistent with streaming the 3.4 GB of Q8_0 weights at the host's ~50 GB/s, i.e. it is DRAM-bandwidth bound.
+
+The `JXVGPU_DISABLE_DOTPROD=1` environment variable was added for exactly this attribution work (it forces the NEON fallback).
+
