@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - SIMD + parallel GQA attention: QK dot products dispatch through `dispatch_dot`, independent `(query position, head)` pairs fan out across the `ParallelExecutor`, and shapes are validated up front. Measured 8.35x over the scalar baseline on a 64-token prefill (`q=64, kv=128, 8/2 heads, head_dim=64`).
 
 ### Fixed
+- Parallel executor thread scaling: workers now use a monotonic work generation so a wakeup cannot be lost between the queue check and parking (Normal tasks live on the steal ring, which the old predicate ignored), and each submitted task wakes one worker instead of all of them. Chunk sizing in quantized matmul and GQA attention now enforces a minimum work floor, so more threads no longer means more tiny scheduler tasks: `stories15M` Q4_0 decode at 16 threads went from 40.6 to 692.2 tok/s on aarch64 (greedy output still 48/48 identical to `llama.cpp`).
 - Python SDK packaging now uses SPDX license metadata, ships a package README, and requires setuptools>=77; the sdist and wheel build without warnings and the wheel installs cleanly.
 - Monitor telemetry now detects static host CPU capabilities once and refreshes only live System RAM counters per polling tick (previously it ran full CPUID/registry/topology detection every tick).
 - Removed dead worker-reassignment bookkeeping from `ClusterCoordinator::distributed_matmul_f32`.

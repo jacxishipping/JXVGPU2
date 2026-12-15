@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use jxvgpu_core::{JxError, JxResult};
 
@@ -62,16 +63,37 @@ impl PriorityWorkQueue {
         None
     }
 
-    pub(crate) fn wait_for_work(&self, timeout: std::time::Duration) {
+    /// Waits for work only if the work generation is unchanged since `expected`.
+    ///
+    /// Normal-priority tasks are enqueued on the work-stealing ring, not on this queue, so a
+    /// predicate that only inspects the queues can miss them. `generation` is bumped by
+    /// [`crate::ParallelExecutor::submit`] for both enqueue paths; taking the mutex around the
+    /// predicate check makes the increment-then-notify sequence race-free (no lost wakeup).
+    pub(crate) fn wait_for_work(&self, generation: &AtomicU64, expected: u64, timeout: Duration) {
         if let Ok(guards) = self.queues.lock() {
-            if guards[0].is_empty() && guards[1].is_empty() && guards[2].is_empty() {
+            let empty = guards[0].is_empty() && guards[1].is_empty() && guards[2].is_empty();
+            if empty && generation.load(Ordering::SeqCst) == expected {
                 let _ = self.not_empty.wait_timeout(guards, timeout);
             }
         }
     }
 
+    /// Wakes exactly one parked worker.
+    ///
+    /// The mutex is held while notifying so a wakeup cannot slip between a waiter's predicate
+    /// check and its wait. One notification per submitted task avoids waking every worker for a
+    /// single chunk (thundering herd), which previously saturated the kernel with futex churn.
+    pub fn notify_one(&self) {
+        if let Ok(_guard) = self.queues.lock() {
+            self.not_empty.notify_one();
+        }
+    }
+
+    /// Wakes every parked worker (used on shutdown).
     pub fn notify_all(&self) {
-        self.not_empty.notify_all();
+        if let Ok(_guard) = self.queues.lock() {
+            self.not_empty.notify_all();
+        }
     }
 
     pub fn depth(&self) -> usize {

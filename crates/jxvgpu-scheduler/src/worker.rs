@@ -17,6 +17,9 @@ pub(crate) struct SharedWorkerContext {
     pub priority_queue: Arc<PriorityWorkQueue>,
     pub steal_ring: WorkStealingRing<QueuedTask>,
     pub queued_tasks: AtomicUsize,
+    /// Monotonic counter bumped on every enqueue (both the priority queue and the steal ring).
+    /// Parked workers compare it to the value they saw before sleeping, so a wakeup cannot be lost.
+    pub work_generation: AtomicU64,
     pub shutdown: AtomicBool,
     pub active_workers: AtomicUsize,
     pub completed_tasks: AtomicU64,
@@ -40,6 +43,9 @@ pub(crate) fn spawn_worker_thread(
             let mut idle_spins = 0u32;
 
             while !ctx.shutdown.load(Ordering::Acquire) {
+                // Snapshot before checking the queues: if anything is enqueued afterwards, the
+                // generation changes and `wait_for_work` will not park (no lost wakeup).
+                let generation = ctx.work_generation.load(Ordering::SeqCst);
                 let next_task = ctx
                     .priority_queue
                     .try_pop()
@@ -53,7 +59,11 @@ pub(crate) fn spawn_worker_thread(
                     idle_spins += 1;
                     std::hint::spin_loop();
                 } else {
-                    ctx.priority_queue.wait_for_work(Duration::from_millis(2));
+                    ctx.priority_queue.wait_for_work(
+                        &ctx.work_generation,
+                        generation,
+                        Duration::from_millis(2),
+                    );
                 }
             }
 

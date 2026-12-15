@@ -15,6 +15,14 @@ pub const QK8_0: usize = 32;
 pub const QK4_0: usize = 32;
 pub const QK_K: usize = 256;
 
+/// Minimum multiply-add work a parallel chunk should carry before it is worth a scheduler task.
+///
+/// The executor costs several microseconds per task (submit, wakeup, receipt), so chunks much
+/// smaller than this make extra worker threads slower than fewer: with `workers * 2` chunks a
+/// 6-layer model spent more time in the scheduler than in the kernels. Callers still scale chunk
+/// count with the worker count, but never below this work floor.
+const MIN_MACS_PER_CHUNK: usize = 65_536;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum WeightFormat {
     F32,
@@ -405,7 +413,9 @@ impl QuantizedWeightMatrix {
             executor.is_some_and(|e| e.num_workers() > 1) && seq_len * out_f * in_f >= 16_384;
 
         if let (true, Some(exec)) = (use_parallel, executor) {
-            let chunk = out_f.div_ceil(exec.num_workers() * 2).max(16);
+            let per_row_macs = in_f.saturating_mul(seq_len).max(1);
+            let min_rows = MIN_MACS_PER_CHUNK.div_ceil(per_row_macs);
+            let chunk = out_f.div_ceil(exec.num_workers() * 2).max(16).max(min_rows);
             let pin = SendConstPtr::new(input.as_ptr());
             let pb = SendConstPtr::new(all_bytes.as_ptr());
             let pout = SendMutPtr::new(out.as_mut_ptr());

@@ -51,6 +51,7 @@ impl ParallelExecutor {
             priority_queue,
             steal_ring,
             queued_tasks: AtomicUsize::new(0),
+            work_generation: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
             active_workers: AtomicUsize::new(0),
             completed_tasks: AtomicU64::new(0),
@@ -128,11 +129,14 @@ impl ParallelExecutor {
         // High/Low priority tasks use the strict priority queue.
         if priority == TaskPriority::Normal {
             self.shared.steal_ring.push_global(task);
-            self.shared.priority_queue.notify_all();
         } else if let Err(e) = self.shared.priority_queue.push(task) {
             self.shared.queued_tasks.fetch_sub(1, Ordering::AcqRel);
             return Err(e);
         }
+        // Publish the enqueue to parked workers: bump the generation first (so a worker that is
+        // about to park sees it and re-checks instead), then wake exactly one worker.
+        self.shared.work_generation.fetch_add(1, Ordering::SeqCst);
+        self.shared.priority_queue.notify_one();
 
         Ok(handle)
     }
@@ -420,6 +424,25 @@ mod tests {
         q1.wait().expect("q1 done");
         q2.wait().expect("q2 done");
         assert_eq!(exec.metrics().queue_depth, 0);
+    }
+
+    #[test]
+    fn stale_generation_skips_parking() {
+        // Regression for the 16-thread inference collapse: a worker that snapshotted the work
+        // generation before checking the queues must not park (for the full timeout) when work was
+        // enqueued in between. With a changed generation the wait returns immediately.
+        let queue = PriorityWorkQueue::new(4);
+        let generation = AtomicU64::new(0);
+        let expected = generation.load(Ordering::SeqCst);
+        generation.fetch_add(1, Ordering::SeqCst);
+
+        let start = Instant::now();
+        queue.wait_for_work(&generation, expected, Duration::from_millis(200));
+        assert!(
+            start.elapsed() < Duration::from_millis(50),
+            "parked despite pending work: {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

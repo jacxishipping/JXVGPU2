@@ -290,6 +290,12 @@ impl KvCache {
 /// Minimum multiply-adds before causal GQA fans out across worker threads.
 const ATTENTION_PARALLEL_MIN_WORK: usize = 1 << 16;
 
+/// Minimum multiply-adds per dispatched head chunk (same rationale as
+/// `quantized_matmul::MIN_MACS_PER_CHUNK`): during single-token decode each head only touches
+/// `total_seq_len * head_dim` multiplies, so splitting heads across workers costs more in task
+/// overhead than it saves. Large prefills still partition across all workers.
+const MIN_MACS_PER_HEAD_CHUNK: usize = 65_536;
+
 /// Computes causal Grouped-Query Attention (GQA) over cached keys and values.
 ///
 /// Heads are independent, so when a multi-worker executor is supplied the
@@ -357,7 +363,9 @@ pub fn grouped_query_attention_f32(
         let pv = SendConstPtr::new(v_cache.as_ptr());
         let pout = SendMutPtr::new(out.as_mut_ptr());
         let disp = dispatcher.clone();
-        let chunk = heads.div_ceil(exec.num_workers() * 2).max(1);
+        let per_head_macs = total_seq_len.saturating_mul(head_dim).max(1);
+        let min_heads = MIN_MACS_PER_HEAD_CHUNK.div_ceil(per_head_macs);
+        let chunk = heads.div_ceil(exec.num_workers() * 2).max(1).max(min_heads);
 
         exec.parallel_for(heads, chunk, move |h_start, h_end| {
             let mut scores = vec![0.0f32; total_seq_len];
