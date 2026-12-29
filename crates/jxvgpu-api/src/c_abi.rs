@@ -929,6 +929,7 @@ mod tests {
 
     #[test]
     fn c_abi_tensor_handles_and_inference_error_path() {
+        let _quota = crate::test_device_lock();
         let mut dev: *mut JxVgpuDeviceHandle = std::ptr::null_mut();
         // SAFETY: `&mut dev` is a valid out pointer.
         assert_eq!(
@@ -1000,6 +1001,7 @@ mod tests {
 
     #[test]
     fn c_abi_reports_last_error_and_clears_on_success() {
+        let _quota = crate::test_device_lock();
         // SAFETY: Passing null triggers INVALID_ARG without dereferencing.
         let rc = unsafe { jxvgpu_device_create_cpu(0, 0, std::ptr::null_mut()) };
         assert_eq!(rc, JXVGPU_ERR_INVALID_ARG);
@@ -1024,6 +1026,7 @@ mod tests {
 
     #[test]
     fn c_abi_vec_mul_and_relu_round_trip() {
+        let _quota = crate::test_device_lock();
         let mut dev: *mut JxVgpuDeviceHandle = std::ptr::null_mut();
         // SAFETY: `&mut dev` is a valid out pointer.
         assert_eq!(
@@ -1086,6 +1089,7 @@ mod tests {
 
     #[test]
     fn c_abi_dot_and_tensor_ops_round_trip() {
+        let _quota = crate::test_device_lock();
         let mut dev: *mut JxVgpuDeviceHandle = std::ptr::null_mut();
         // SAFETY: `&mut dev` is a valid out pointer.
         assert_eq!(

@@ -564,12 +564,22 @@ fn record_dispatch(slot: &Mutex<Option<DispatchReceipt>>, receipt: DispatchRecei
     }
 }
 
+/// Serializes unit tests that create devices. Every handle draws from one process-wide
+/// thread and RAM quota sized to the host's logical cores, so on small CI runners
+/// (2 cores) tests running in parallel exhaust it and `create_device` fails.
+#[cfg(test)]
+pub(crate) fn test_device_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn public_rust_sdk_device_buffer_and_command_queue_workflow() {
+        let _quota = crate::test_device_lock();
         // Small explicit quota: all SDK handles share one process-wide device manager,
         // so tests running in parallel must not each request the whole host budget.
         let device = JxVgpu::create_device(
@@ -631,6 +641,7 @@ mod tests {
 
     #[test]
     fn aliased_output_buffer_is_rejected_without_deadlock() {
+        let _quota = crate::test_device_lock();
         // Small explicit quota: all SDK handles share one process-wide device manager,
         // so tests running in parallel must not each request the whole host budget.
         let device = JxVgpu::create_device(
