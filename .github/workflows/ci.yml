@@ -124,10 +124,12 @@ jobs:
         run: python bindings/python/test_jxvgpu.py
 
       - name: Build and install the Python wheel
+        shell: pwsh
         run: |
           python -m pip install --upgrade build
           python -m build bindings/python --outdir build-python
-          python -m pip install --force-reinstall build-python/*.whl
+          # Windows' default shell does not expand *.whl, so resolve the wheel path explicitly.
+          python -m pip install --force-reinstall (Get-ChildItem build-python\*.whl).FullName
 
       - name: Run live CLI diagnostics and distributed mTLS self-test (Windows)
         shell: pwsh
