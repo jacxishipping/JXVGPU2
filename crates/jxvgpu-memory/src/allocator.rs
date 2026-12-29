@@ -233,16 +233,21 @@ mod tests {
         assert_eq!(block.requested_bytes(), 1024 * 1024);
         drop(block);
 
-        // Out-of-mask node is rejected by explicit validation.
-        assert!(matches!(
-            AlignedBlock::allocate_with_numa(1024 * 1024, PAGE_ALIGNMENT_BYTES, Some(64)),
-            Err(JxError::InvalidArgument(_))
-        ));
-        // Small (non page-aligned) allocations cannot be bound.
-        assert!(matches!(
-            AlignedBlock::allocate_with_numa(64, DEFAULT_ALIGNMENT_BYTES, Some(0)),
-            Err(JxError::InvalidArgument(_))
-        ));
+        // Off Linux, NUMA placement is a documented no-op fallback, so only Linux
+        // validates the node and alignment.
+        #[cfg(target_os = "linux")]
+        {
+            // Out-of-mask node is rejected by explicit validation.
+            assert!(matches!(
+                AlignedBlock::allocate_with_numa(1024 * 1024, PAGE_ALIGNMENT_BYTES, Some(64)),
+                Err(JxError::InvalidArgument(_))
+            ));
+            // Small (non page-aligned) allocations cannot be bound.
+            assert!(matches!(
+                AlignedBlock::allocate_with_numa(64, DEFAULT_ALIGNMENT_BYTES, Some(0)),
+                Err(JxError::InvalidArgument(_))
+            ));
+        }
         // Plain allocation path is unaffected.
         assert!(AlignedBlock::allocate(64, DEFAULT_ALIGNMENT_BYTES).is_ok());
     }

@@ -65,9 +65,12 @@ jobs:
 
       - name: Build and install the Python wheel
         run: |
-          python3 -m pip install --user --upgrade build
-          python3 -m build bindings/python --outdir build-python
-          python3 -m pip install --user --force-reinstall build-python/*.whl
+          # The Run Cloud image's system Python is PEP 668 externally managed,
+          # so build and install the wheel inside a throwaway virtualenv.
+          python3 -m venv .venv-wheel || { sudo apt-get install -y -qq --no-install-recommends python3-venv && python3 -m venv .venv-wheel; }
+          .venv-wheel/bin/python -m pip install --upgrade build
+          .venv-wheel/bin/python -m build bindings/python --outdir build-python
+          .venv-wheel/bin/python -m pip install --force-reinstall build-python/*.whl
 
       - name: Run live CLI diagnostics and distributed mTLS self-test (Linux)
         run: |
@@ -121,10 +124,12 @@ jobs:
         run: python bindings/python/test_jxvgpu.py
 
       - name: Build and install the Python wheel
+        shell: pwsh
         run: |
           python -m pip install --upgrade build
           python -m build bindings/python --outdir build-python
-          python -m pip install --force-reinstall build-python/*.whl
+          # Windows' default shell does not expand *.whl, so resolve the wheel path explicitly.
+          python -m pip install --force-reinstall (Get-ChildItem build-python\*.whl).FullName
 
       - name: Run live CLI diagnostics and distributed mTLS self-test (Windows)
         shell: pwsh
@@ -142,6 +147,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # The Run Cloud runner image ships without cargo, which audit-check needs.
+      - uses: dtolnay/rust-toolchain@stable
 
       - uses: rustsec/audit-check@v2.0.0
         with:
